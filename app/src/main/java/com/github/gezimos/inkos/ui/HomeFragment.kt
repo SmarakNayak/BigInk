@@ -751,6 +751,8 @@ class HomeFragmentCompose : Fragment() {
             return
         }
 
+        VibrationHelper.trigger(VibrationHelper.Effect.CLICK)
+
 
         val notifications = notificationManager.notificationInfoState.value
         val notificationInfo = notifications[homeApp.activityPackage]
@@ -798,6 +800,7 @@ class HomeFragmentCompose : Fragment() {
             }
             return
         }
+        VibrationHelper.trigger(VibrationHelper.Effect.CLICK)
         GestureHelper.handleClockClick(requireContext(), this, viewModel, prefs)
     }
 
@@ -808,6 +811,7 @@ class HomeFragmentCompose : Fragment() {
             }
             return
         }
+        VibrationHelper.trigger(VibrationHelper.Effect.CLICK)
         GestureHelper.handleDateClick(requireContext(), this, viewModel, prefs)
     }
 
@@ -818,6 +822,7 @@ class HomeFragmentCompose : Fragment() {
             }
             return
         }
+        VibrationHelper.trigger(VibrationHelper.Effect.CLICK)
         
         try {
             val intent = Intent(Intent.ACTION_POWER_USAGE_SUMMARY)

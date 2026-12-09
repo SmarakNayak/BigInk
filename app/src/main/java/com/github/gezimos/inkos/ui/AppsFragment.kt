@@ -1399,6 +1399,9 @@ class AppsFragment : Fragment() {
 
     private fun handleAppClick(app: AppListItem) {
         if (flag == Constants.AppDrawerFlag.EditFavorites || flag == Constants.AppDrawerFlag.EditHiddenApps) return
+        com.github.gezimos.inkos.helper.utils.VibrationHelper.trigger(
+            com.github.gezimos.inkos.helper.utils.VibrationHelper.Effect.CLICK
+        )
 
         // 诊断日志：报告「被激活的到底是哪一条」。触摸和键盘都汇聚到这里，但键盘路径
         // 是 `displayApps.getOrNull(state.selectedItemIndex)` 取出来的，所以这条日志能

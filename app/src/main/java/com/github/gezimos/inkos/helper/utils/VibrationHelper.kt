@@ -2,6 +2,7 @@ package com.github.gezimos.inkos.helper.utils
 
 import android.content.Context
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -46,8 +47,10 @@ object VibrationHelper {
 
     fun trigger(effect: Effect = Effect.DEFAULT) {
         val p = prefs ?: return
+        val v = vibrator ?: return
         if (!enabled) return
         if (!shouldAllowEffect(effect)) return
+        if (!v.hasVibrator()) return
 
         val scale = (p.vibrationScale.coerceIn(0, 500)) / 100f
         if (scale <= 0f) return
@@ -58,40 +61,55 @@ object VibrationHelper {
         if (now - last < wait) return
         lastTrigger[effect] = now
 
-        fun scaledAmp(base: Int): Int = (base * scale).toInt().coerceIn(1, 255)
-        fun scaledDur(base: Long): Long = (base * scale).toLong().coerceAtLeast(1L)
+        val hasAmp = v.hasAmplitudeControl()
         val isDefaultScale = scale == 1.0f
+
+        fun scaledAmp(base: Int): Int =
+            if (hasAmp) (base * scale).toInt().coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
+
+        fun scaledDur(base: Long, ermMin: Long = 24L): Long {
+            val minDur = if (hasAmp) 1L else ermMin
+            return (base * scale).toLong().coerceIn(minDur, 250L)
+        }
 
         try {
             val ve = when (effect) {
                 Effect.CLICK -> if (isDefaultScale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
                 } else {
-                    VibrationEffect.createOneShot(scaledDur(30), scaledAmp(180))
+                    VibrationEffect.createOneShot(scaledDur(34L, ermMin = 24L), scaledAmp(180))
                 }
-                Effect.PAGE -> VibrationEffect.createOneShot(scaledDur(30), scaledAmp(180))
-                Effect.SOFT -> VibrationEffect.createOneShot(scaledDur(8), scaledAmp(40))
-                Effect.AZ_FILTER -> if (isDefaultScale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    try {
-                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-                    } catch (_: Exception) {
-                        VibrationEffect.createOneShot(scaledDur(45), scaledAmp(180))
-                    }
+                Effect.PAGE -> VibrationEffect.createOneShot(scaledDur(36L, ermMin = 24L), scaledAmp(180))
+                Effect.SOFT -> if (hasAmp) {
+                    VibrationEffect.createOneShot(scaledDur(10L), scaledAmp(60))
                 } else {
-                    VibrationEffect.createOneShot(scaledDur(45), scaledAmp(180))
+                    // ERM motors without amplitude control need >=24ms to spin up perceptibly.
+                    VibrationEffect.createOneShot(scaledDur(26L, ermMin = 20L), VibrationEffect.DEFAULT_AMPLITUDE)
+                }
+                Effect.SELECT -> VibrationEffect.createOneShot(scaledDur(36L, ermMin = 24L), scaledAmp(180))
+                Effect.SAVE -> VibrationEffect.createOneShot(scaledDur(45L, ermMin = 28L), scaledAmp(200))
+                Effect.AZ_FILTER -> if (isDefaultScale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                } else {
+                    VibrationEffect.createOneShot(scaledDur(40L, ermMin = 24L), scaledAmp(180))
                 }
                 Effect.LONG_PRESS -> if (isDefaultScale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    try {
-                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-                    } catch (_: Exception) {
-                        VibrationEffect.createOneShot(scaledDur(70), scaledAmp(200))
-                    }
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
                 } else {
-                    VibrationEffect.createOneShot(scaledDur(70), scaledAmp(200))
+                    VibrationEffect.createOneShot(scaledDur(75L, ermMin = 40L), scaledAmp(220))
                 }
-                else -> VibrationEffect.createOneShot(scaledDur(30), scaledAmp(180))
+                Effect.DEFAULT -> VibrationEffect.createOneShot(scaledDur(34L, ermMin = 24L), scaledAmp(180))
             }
-            vibrator?.vibrate(ve)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .build()
+                v.vibrate(ve, attrs)
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(ve)
+            }
         } catch (_: Exception) {
         }
     }

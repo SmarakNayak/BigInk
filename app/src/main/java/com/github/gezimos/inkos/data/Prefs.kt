@@ -737,7 +737,7 @@ class Prefs(val context: Context) {
         set(value) = prefs.edit { putString(HUB_CLEAR_ANCHOR_ROW_HEIGHT_KEY, value) }
 
     var edgeSwipeBackEnabled: Boolean
-        get() = prefs.getBoolean(EDGE_SWIPE_BACK_ENABLED, false)
+        get() = prefs.getBoolean(EDGE_SWIPE_BACK_ENABLED, true)
         set(value) {
             prefs.edit { putBoolean(EDGE_SWIPE_BACK_ENABLED, value) }
             try { _edgeSwipeBackEnabledFlow.value = value } catch (e: Exception) { Log.w("Prefs", "edgeSwipeBackEnabledFlow update failed", e) }
@@ -861,7 +861,7 @@ class Prefs(val context: Context) {
                     // partial import that could write only some settings.
                     android.widget.Toast.makeText(
                         context,
-                        "This backup was created by a newer Bink OS (v" + version + "). Update Bink OS to restore it.",
+                        "This backup was created by a newer BigInk (v" + version + "). Update BigInk to restore it.",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                     return

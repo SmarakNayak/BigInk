@@ -14,7 +14,7 @@ import java.net.URLEncoder
  */
 object CrashIssueLink {
 
-    const val ISSUE_URL_BASE = "https://github.com/MercShen/BinkOS/issues/new"
+    const val ISSUE_URL_BASE = "https://github.com/SmarakNayak/BigInk/issues/new"
 
     private const val STACK_TRACE_MARKER = "=== Crash Stack Trace ==="
     private const val MAX_STACK_CHARS = 1200

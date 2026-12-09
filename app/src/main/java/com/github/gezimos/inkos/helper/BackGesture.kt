@@ -21,6 +21,7 @@ class BackGesture(
 
     fun onTouchEvent(ev: MotionEvent): Boolean {
         try {
+            if (com.github.gezimos.inkos.services.ActionService.isEdgeOverlayActive()) return false
             if (!prefs.edgeSwipeBackEnabled) return false
             if (!allowProvider()) return false
 

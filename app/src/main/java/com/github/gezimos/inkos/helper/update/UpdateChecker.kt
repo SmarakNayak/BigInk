@@ -15,10 +15,10 @@ object UpdateChecker {
 
     private const val TAG = "UpdateChecker"
 
-    const val LATEST_RELEASE_API = "https://api.github.com/repos/MercShen/BinkOS/releases/latest"
+    const val LATEST_RELEASE_API = "https://api.github.com/repos/SmarakNayak/BigInk/releases/latest"
 
     /** Fallback the UI opens when the check fails or a release has no usable page URL. */
-    const val RELEASES_PAGE = "https://github.com/MercShen/BinkOS/releases/latest"
+    const val RELEASES_PAGE = "https://github.com/SmarakNayak/BigInk/releases/latest"
 
     private const val CONNECT_TIMEOUT_MS = 5_000
     private const val READ_TIMEOUT_MS = 8_000

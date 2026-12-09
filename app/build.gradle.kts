@@ -12,11 +12,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.binkos"
+        applicationId = "app.bigink"
         minSdk = 26
         targetSdk = 36
         versionCode = 13
-        versionName = "0.3.0"
+        versionName = "0.3.0-bigink1"
     }
 
     dependenciesInfo {
@@ -42,7 +42,7 @@ android {
     // 主分支没有该文件。这样两个分支的调试包在设备上不会互相覆盖，也一眼能认出装的是哪版。
     // 用文件存在判断而不是调 git，是为了不破坏 Gradle 的 configuration cache。
     val isShizukuBranch = rootProject.file(".shizuku-build").exists()
-    val debugAppName = if (isShizukuBranch) "Bink OS Shizuku Debug" else "Bink OS Debug"
+    val debugAppName = if (isShizukuBranch) "BigInk Shizuku" else "BigInk"
     val debugFileSuffix = if (isShizukuBranch) "Shizuku-Debug" else "Debug"
 
     buildTypes {
@@ -66,7 +66,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            resValue("string", "app_name", "Bink OS")
+            resValue("string", "app_name", "BigInk")
             val releaseSigning = signingConfigs.findByName("release")
             if (releaseSigning?.storeFile != null) {
                 signingConfig = releaseSigning

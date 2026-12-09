@@ -434,6 +434,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .filterNot {
                             it == "app.inkos" || it == "app.inkos.debug" ||
                                 it == "app.binkos" || it == "app.binkos.debug" ||
+                                it == "app.bigink" || it == "app.bigink.debug" ||
                                 it == appContext.packageName
                         }
                         .toSet()
@@ -929,6 +930,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             prefs.edgeSwipeBackEnabled = enabled
             _homeUiState.value = _homeUiState.value.copy(edgeSwipeBackEnabled = enabled)
+            com.github.gezimos.inkos.services.ActionService.instance()?.refreshEdgeOverlay()
         } catch (e: Exception) {
             android.util.Log.w("MainViewModel", "setEdgeSwipeBackEnabled failed", e)
         }

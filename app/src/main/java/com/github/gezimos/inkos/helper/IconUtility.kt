@@ -278,7 +278,9 @@ object IconUtility {
 
     fun isSyntheticPackage(packageName: String): Boolean {
         return packageName.startsWith("com.inkos.") ||
-            packageName.startsWith("app.inkos") || packageName.startsWith("app.binkos")
+            packageName.startsWith("app.inkos") ||
+            packageName.startsWith("app.binkos") ||
+            packageName.startsWith("app.bigink")
     }
 
     fun isInkOSInternalShortcut(shortcutId: String): Boolean {

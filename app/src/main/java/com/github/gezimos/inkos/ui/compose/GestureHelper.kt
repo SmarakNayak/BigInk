@@ -75,6 +75,9 @@ object GestureHelper {
         action: Action,
         gestureApp: AppListItem? = null
     ) {
+        if (action != Action.Disabled) {
+            VibrationHelper.trigger(VibrationHelper.Effect.CLICK)
+        }
         when (action) {
             Action.Disabled -> {
                 // Do nothing

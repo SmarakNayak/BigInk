@@ -7,7 +7,7 @@
     <string name="shortcut_simple_tray_short">Simple Tray</string>
     <string name="shortcut_hub_short">Hub</string>
     <string name="shortcut_recents_short">Recents</string>
-    <string name="shortcut_settings_short">Bink OS Settings</string>
+    <string name="shortcut_settings_short">BigInk Settings</string>
     <string name="shortcut_tab_apps">Apps</string>
     <string name="shortcut_tab_pinned">Pinned</string>
 
@@ -94,7 +94,7 @@
     <string name="settings_gestures_title">Gestures</string>
     <string name="settings_hidden_apps_title">Hidden Apps</string>
     <string name="settings_advanced_title">Advanced</string>
-    <string name="settings_exit_inkos_title">Exit Bink OS</string>
+    <string name="settings_exit_inkos_title">Exit BigInk</string>
     <string name="fonts_settings_title">Typography</string>
     <string name="look_feel_settings_title">Look &amp; Feel</string>
     <string name="gestures_settings_title">Gestures</string>
@@ -404,7 +404,7 @@
 
     <!-- Gesture actions -->
     <string name="open_app">Apps</string>
-    <string name="gesture_tab_inkos">Bink OS</string>
+    <string name="gesture_tab_inkos">BigInk</string>
     <string name="gesture_tab_system">System</string>
     <string name="private_space">Private Spaces</string>
     <string name="next_page">Go to Next Page</string>
@@ -453,7 +453,7 @@
     <string name="app_shortcuts">App Shortcuts</string>
     <string name="shortcuts_selected">%1$d selected</string>
     <string name="no_app_shortcuts">No app shortcuts available</string>
-    <string name="no_inkos_shortcuts">No Bink OS shortcuts</string>
+    <string name="no_inkos_shortcuts">No BigInk shortcuts</string>
     <string name="no_pinned_shortcuts">No pinned shortcuts. Pinned shortcuts can be created from Browsers (like chrome/firefox/brave) or from other apps like Activity launcher.</string>
     <string name="system_shortcuts_search_hint">System shortcuts are now available via Search. Enable Settings search in App Drawer / Search settings.</string>
     <string name="shortcut_icon">Shortcut Icon</string>
@@ -563,14 +563,14 @@
     <string name="wallpaper_set">APPLY</string>
     <string name="wallpaper_custom_title">CUSTOM</string>
     <string name="set_wallpaper_for">Set wallpaper for</string>
-    <string name="wallpaper_inkos">Bink OS</string>
+    <string name="wallpaper_inkos">BigInk</string>
     <string name="wallpaper_android">Android</string>
     <string name="wallpaper_home_screen">Home Screen</string>
     <string name="wallpaper_lock_screen">Lock Screen</string>
     <string name="wallpaper_both">Both</string>
-    <string name="about_inkos_wallpaper">About Bink OS Wallpaper</string>
-    <string name="what_is_inkos_wallpaper">What is Bink OS Wallpaper?</string>
-    <string name="inkos_wallpaper_explanation">Bink OS wallpaper is a \"faux\" wallpaper, it\'s an image that appears over the actual android wallpaper layer.\n\nIt\'s function it\'s meant to circumvent Android cropping and zooming in your wallpaper which might break the the 1:1 pixel scaling which can cause defect to your image especially if you\'re using an e-ink device.\n\nMake sure to use correct aspect ratio, or have the exact resolution as your display.\n\nSetting an Android wallpaper will automatically clear the Bink OS wallpaper.</string>
+    <string name="about_inkos_wallpaper">About BigInk Wallpaper</string>
+    <string name="what_is_inkos_wallpaper">What is BigInk Wallpaper?</string>
+    <string name="inkos_wallpaper_explanation">BigInk wallpaper is a \"faux\" wallpaper, it\'s an image that appears over the actual android wallpaper layer.\n\nIt\'s function it\'s meant to circumvent Android cropping and zooming in your wallpaper which might break the the 1:1 pixel scaling which can cause defect to your image especially if you\'re using an e-ink device.\n\nMake sure to use correct aspect ratio, or have the exact resolution as your display.\n\nSetting an Android wallpaper will automatically clear the BigInk wallpaper.</string>
 
     <!-- Theme config -->
     <string name="theme_config">Theme Config</string>
@@ -599,7 +599,7 @@
 
     <!-- Quick Menu -->
     <string name="quick_menu">QUICK MENU</string>
-    <string name="inkos_settings">Bink OS Settings</string>
+    <string name="inkos_settings">BigInk Settings</string>
     <string name="system_settings">System Settings</string>
 
     <!-- Media player -->
@@ -611,7 +611,7 @@
 
     <!-- Private Space -->
     <string name="alert_requires_android_v">This functionality requires Android 15 or later.</string>
-    <string name="toast_private_space_default_home_screen">Bink OS needs to be the default launcher to access private space.</string>
+    <string name="toast_private_space_default_home_screen">BigInk needs to be the default launcher to access private space.</string>
     <string name="toast_private_space_locked">Private space locked</string>
     <string name="toast_private_space_unlocked">Private space unlocked</string>
     <string name="toast_private_space_not_available">Private space is not available</string>
@@ -638,13 +638,13 @@
     <string name="privacy_policy">Privacy Policy</string>
     <string name="privacy_updated">Last updated: December 2025</string>
     <string name="privacy_no_data_title">No Data Collection</string>
-    <string name="privacy_no_data_body">Bink OS does not track you. We cannot collect, store, or share your data because Bink OS does not have the capability to access or transmit your personal information.</string>
+    <string name="privacy_no_data_body">BigInk does not track you. We cannot collect, store, or share your data because BigInk does not have the capability to access or transmit your personal information.</string>
     <string name="privacy_no_server_title">No Server Connections</string>
-    <string name="privacy_no_server_body">Bink OS does not connect to any servers. All functionality operates entirely on your device. There is no network communication and no external connections.</string>
+    <string name="privacy_no_server_body">BigInk does not connect to any servers. All functionality operates entirely on your device. There is no network communication and no external connections.</string>
     <string name="privacy_local_title">Local Data Only</string>
-    <string name="privacy_local_body">Bink OS only previews and displays data that already exists on your phone. All app information, notifications, and settings are processed locally. Nothing leaves your device.</string>
+    <string name="privacy_local_body">BigInk only previews and displays data that already exists on your phone. All app information, notifications, and settings are processed locally. Nothing leaves your device.</string>
     <string name="privacy_open_source_title">Open Source</string>
-    <string name="privacy_open_source_body">Bink OS is open source. You can review the source code on GitHub to verify these claims.</string>
+    <string name="privacy_open_source_body">BigInk is open source. You can review the source code on GitHub to verify these claims.</string>
     <string name="ofl_title">Open Font License 1.1</string>
 
     <!-- Onboarding -->
@@ -666,8 +666,8 @@
     <string name="onboarding_set_default">SET DEFAULT LAUNCHER</string>
 
     <!-- Accessibility -->
-    <string name="accessibility_service_name">Bink OS Actions Service</string>
-    <string name="accessibility_service_description">Bink OS uses this accessibility service solely to perform system actions you assign to gestures: lock screen, open recent apps, open quick settings, and open the power dialog. This service does not read, collect, store, or share any screen content, personal data, or user information. No data leaves your device.</string>
+    <string name="accessibility_service_name">BigInk Actions Service</string>
+    <string name="accessibility_service_description">BigInk uses this accessibility service solely to perform system actions you assign to gestures: lock screen, open recent apps, open quick settings, and open the power dialog. This service does not read, collect, store, or share any screen content, personal data, or user information. No data leaves your device.</string>
     <string name="can_not_delete_system_apps">Can\'t Delete System Apps</string>
     <string name="drawer_list_empty_hint">No apps found</string>
     <string name="long_press_for_settings">Long press anywhere for settings</string>
@@ -679,13 +679,13 @@
     <string name="text_authentication_cancel">Authentication Cancel.</string>
     <string name="text_authentication_error">Authentication error: %1$s (code %2$d)</string>
     <string name="text_authentication_failed">Authentication failed.</string>
-    <string name="text_biometric_login">Biometric login Bink OS Settings</string>
+    <string name="text_biometric_login">Biometric login BigInk Settings</string>
     <string name="text_biometric_login_app">Biometric login for %1$s</string>
     <string name="text_biometric_login_sub">Log in using your biometric credentials.</string>
 
     <!-- Crash reporting -->
     <string name="acra_crash">Crash</string>
-    <string name="acra_dialog_text">We\'re sorry, but %1$s has encountered an unexpected issue and needs to close. Reporting it opens a pre-filled issue on the Bink OS tracker with your device details and the stack trace.\n\nOnly what you see in the issue preview is sent — nothing is uploaded until you submit it yourself.</string>
+    <string name="acra_dialog_text">We\'re sorry, but %1$s has encountered an unexpected issue and needs to close. Reporting it opens a pre-filled issue on the BigInk tracker with your device details and the stack trace.\n\nOnly what you see in the issue preview is sent — nothing is uploaded until you submit it yourself.</string>
     <string name="acra_send_report">Report on GitHub</string>
     <string name="acra_dont_send">Restart</string>
     <string name="acra_no_browser">No browser available to open the issue page.</string>
@@ -726,7 +726,7 @@
     <string name="perm_write_settings_title">Modify System Settings Permission</string>
     <string name="perm_write_settings_body">This app needs permission to modify system settings to control screen brightness. You will be taken to Android settings to grant this permission.</string>
     <string name="perm_notification_title">Notification Access</string>
-    <string name="perm_notification_body">Bink OS needs notification access to show your notifications here. You will be taken to Android settings to grant this permission.</string>
+    <string name="perm_notification_body">BigInk needs notification access to show your notifications here. You will be taken to Android settings to grant this permission.</string>
     <string name="bluetooth_permission_required_title">BLUETOOTH PERMISSION REQUIRED:</string>
     <string name="bluetooth_permission_required_body">This particular tool is only useful for Mudita Kompakt or other phones that do not have Bluetooth History. Missing permissions: %1$s. Please grant permissions to use Bluetooth features.</string>
 
@@ -846,7 +846,7 @@
     <string name="desc_swipe_down">Swipe down action</string>
     <string name="desc_short_swipe">Short swipe sensitivity</string>
     <string name="desc_long_swipe">Long swipe sensitivity</string>
-    <string name="desc_edge_swipe">Use Bink OS edge swipe to go back</string>
+    <string name="desc_edge_swipe">Use BigInk edge swipe to go back</string>
     <string name="desc_universal_font">One font for everything</string>
     <string name="desc_universal_font_select">Choose the universal font</string>
     <string name="desc_settings_font">Settings font</string>
@@ -884,7 +884,7 @@
     <string name="desc_simple_tray_filter">Select which apps show notifications in Simple Tray</string>
 
     <string name="accessibility_permission_title">Accessibility Permission Required</string>
-    <string name="accessibility_permission_message">Bink OS needs accessibility service access to perform this gesture action (lock screen, recent apps, quick settings, or power dialog).\n\nThis service only performs the system action you assigned. It does not read screen content, collect personal data, or transmit any information. All processing stays on your device.\n\nYou will be taken to accessibility settings to enable the Bink OS Actions Service.</string>
+    <string name="accessibility_permission_message">BigInk needs accessibility service access to perform this gesture action (lock screen, recent apps, quick settings, or power dialog).\n\nThis service only performs the system action you assigned. It does not read screen content, collect personal data, or transmit any information. All processing stays on your device.\n\nYou will be taken to accessibility settings to enable the BigInk Actions Service.</string>
     <string name="btn_deny">Deny</string>
     <string name="btn_allow">Allow</string>
     <string name="write_settings_permission_title">Modify System Settings</string>
@@ -960,7 +960,7 @@
     <string name="settings_paused_suffix">" (paused)"</string>
     <!-- In-app update check (Settings -> Support) -->
     <string name="settings_check_update">Check for Update</string>
-    <string name="desc_check_update">See whether a newer Bink OS is available</string>
+    <string name="desc_check_update">See whether a newer BigInk is available</string>
     <string name="update_checking">Checking…</string>
     <string name="update_up_to_date_fmt">v%1$s is the latest version</string>
     <string name="update_available_desc_fmt">Update to v%1$s</string>
@@ -972,7 +972,7 @@
     <string name="settings_app_version_title_fmt">%1$s v%2$s</string>
     <string name="settings_credits_description_fmt">mLauncher, oLauncher — %1$s</string>
     <string name="settings_fork_title">Fork of inkOS</string>
-    <string name="settings_fork_description">Bink OS is a personal fork of inkOS by gezimos, with thanks to the original author.</string>
+    <string name="settings_fork_description">BigInk is a personal fork of Bink OS (by MercShen) and inkOS (by gezimos), with thanks to both authors.</string>
     <string name="settings_system_full_refresh">System Full Refresh</string>
     <string name="settings_desc_system_full_refresh">Use vendor full refresh</string>
     <string name="settings_page_turn_animation">Refresh Animation</string>
@@ -983,12 +983,12 @@
     <string name="option_page_turn_directional">Directional</string>
     <string name="option_page_turn_ripple">Ripple</string>
     <string name="settings_interaction_fast_mode">Smart Refresh Mode</string>
-    <string name="settings_desc_interaction_fast_mode">Switch Bink OS\'s refresh mode based on interaction</string>
-    <string name="smart_refresh_guide_line">Bink OS uses Regal for crisp text display and automatically switches to Extreme for smooth scrolling</string>
+    <string name="settings_desc_interaction_fast_mode">Switch BigInk\'s refresh mode based on interaction</string>
+    <string name="smart_refresh_guide_line">BigInk uses Regal for crisp text display and automatically switches to Extreme for smooth scrolling</string>
     <string name="settings_desc_choose_launcher">Choose which launcher to use</string>
     <string name="settings_desc_view_onboarding">View the setup wizard again</string>
     <string name="settings_desc_guide">Learn gestures and interactions</string>
-    <string name="settings_desc_restart_launcher">Restart Bink OS without rebooting the device</string>
+    <string name="settings_desc_restart_launcher">Restart BigInk without rebooting the device</string>
     <string name="settings_desc_exit_launcher">Switch to a different launcher</string>
     <string name="settings_choose_launcher">Choose your launcher</string>
     <string name="settings_home_apps_x_offset">Favorites X-Offset</string>
@@ -1046,9 +1046,9 @@
 
     <!-- Onboarding & guide -->
     <string name="onboarding_desc_0">A distraction-free interface for clarity and focus. Optimized for e-ink devices, QWERTY and T9 phones.</string>
-    <string name="onboarding_desc_1">Bink OS does not collect, store, or share any data. There are no server connections and no tracking. Everything stays on your device.</string>
-    <string name="onboarding_desc_2">Grant notification access so Bink OS can show Android notifications in Home, Letters, Simple Tray or Hub.</string>
-    <string name="onboarding_desc_3">To make Bink OS your new app home, set it as a default launcher. You can change this later in Settings.</string>
+    <string name="onboarding_desc_1">BigInk does not collect, store, or share any data. There are no server connections and no tracking. Everything stays on your device.</string>
+    <string name="onboarding_desc_2">Grant notification access so BigInk can show Android notifications in Home, Letters, Simple Tray or Hub.</string>
+    <string name="onboarding_desc_3">To make BigInk your new app home, set it as a default launcher. You can change this later in Settings.</string>
     <string name="onboarding_desc_4">Pinch in empty areas to open the Quick Menu. From there, open All Settings or Edit Mode.</string>
     <string name="onboarding_desc_5">Choose a color preset for your launcher, or skip to keep your current theme and start from scratch.</string>
     <string name="onboarding_desc_6">Select your home shortcuts and order them using Edit Favorites. You can still longpress on single apps in home to replace them individually like before.</string>
@@ -1075,7 +1075,7 @@
     <string name="brightness_dimmed_fmt">Brightness dimmed (saved: %1$d)</string>
     <string name="brightness_unavailable">Brightness control not available</string>
     <string name="brightness_permission_required">Permission required for brightness control</string>
-    <string name="brightness_write_settings_required">Please enable \'Modify system settings\' for Bink OS to use the brightness gesture. This is a feature for Mudita Kompakt.</string>
+    <string name="brightness_write_settings_required">Please enable \'Modify system settings\' for BigInk to use the brightness gesture. This is a feature for Mudita Kompakt.</string>
     <string name="clear_all">Clear Notifications</string>
     <string name="settings_label">Settings</string>
     <string name="desc_simple_tray_brightness">Show the brightness bar at the top of Simple Tray</string>
@@ -1109,7 +1109,7 @@
     <string name="tooltip_edit_cue_line">Drag the cue bars to adjust the position of the home elements</string>
     <string name="perm_usage_stats_title">Usage Stats Permission</string>
     <string name="perm_usage_stats_message">This app needs usage stats permission to show your recently used apps. You will be taken to Android settings to grant this permission.</string>
-    <string name="perm_notification_message">Bink OS needs notification access to show your notifications here. You will be taken to Android settings to grant this permission.</string>
+    <string name="perm_notification_message">BigInk needs notification access to show your notifications here. You will be taken to Android settings to grant this permission.</string>
     <string name="perm_write_settings_message">This app needs permission to modify system settings to control screen brightness. You will be taken to Android settings to grant this permission.</string>
     <string name="apps_header_select">SELECT APP</string>
     <string name="apps_header_hidden">HIDDEN APPS</string>
@@ -1123,7 +1123,7 @@
     <string name="icons_hub">Hub</string>
     <string name="wallpaper_delete">Delete</string>
     <string name="wallpaper_delete_title">Remove from gallery?</string>
-    <string name="wallpaper_delete_message">This only removes the image from the Bink OS gallery. The original file stays on your device.</string>
+    <string name="wallpaper_delete_message">This only removes the image from the BigInk gallery. The original file stays on your device.</string>
     <string name="wallpaper_remove">Remove</string>
     <string name="icon_center_alignment_hint">App icons are unavailable while apps are center aligned.</string>
     <string name="search_apps_hint">Search apps</string>
@@ -1146,5 +1146,5 @@
     <string name="badge_indicator_filled_diamond">Filled diamond</string>
     <string name="no_matching_items">No matches</string>
     <string name="desc_hub_filter">Select which apps show notifications in Hub</string>
-    <string name="desc_hide_system_notification">Bink OS won\'t show system notifications when on</string>
+    <string name="desc_hide_system_notification">BigInk won\'t show system notifications when on</string>
 </resources>

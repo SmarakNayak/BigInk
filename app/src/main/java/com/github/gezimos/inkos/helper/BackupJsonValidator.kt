@@ -49,7 +49,7 @@ object BackupJsonValidator {
                 }
                 val number = version.asJsonPrimitive.asDouble
                 if (number % 1.0 != 0.0 || number < 0 || number > maxVersion) {
-                    return "Backup version is not supported; update Bink OS to a newer version"
+                    return "Backup version is not supported; update BigInk to a newer version"
                 }
             }
             val prefs = root.get("prefs")
@@ -93,7 +93,7 @@ object BackupJsonValidator {
         if (type == null || !type.isJsonPrimitive || !type.asJsonPrimitive.isString ||
             type.asJsonPrimitive.asString != "inkos_theme"
         ) {
-            return "Theme file is not a Bink OS theme"
+            return "Theme file is not a BigInk theme"
         }
         val version = root.get("version") ?: return "Theme version field is missing"
         if (!version.isJsonPrimitive || !version.asJsonPrimitive.isNumber) {
@@ -101,7 +101,7 @@ object BackupJsonValidator {
         }
         val number = version.asJsonPrimitive.asDouble
         if (number % 1.0 != 0.0 || number < 1 || number > maxVersion) {
-            return "Theme version is not supported; update Bink OS to a newer version"
+            return "Theme version is not supported; update BigInk to a newer version"
         }
         val prefs = root.get("prefs")
         if (prefs == null || !prefs.isJsonObject) return "Theme settings field is invalid"
