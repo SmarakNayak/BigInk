@@ -1157,7 +1157,7 @@ class Prefs(val context: Context) {
         set(value) = prefs.edit { putBoolean(HOME_CLICK_AREA, value) }
 
     var showStatusBar: Boolean
-        get() = prefs.getBoolean(STATUS_BAR, false)
+        get() = prefs.getBoolean(STATUS_BAR, true)
         set(value) = prefs.edit { putBoolean(STATUS_BAR, value) }
 
     var showNavigationBar: Boolean
