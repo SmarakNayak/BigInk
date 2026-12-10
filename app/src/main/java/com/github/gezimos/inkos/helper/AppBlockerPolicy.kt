@@ -30,6 +30,7 @@ object AppBlockerPolicy {
     data class Config(
         val enabled: Boolean,
         val bannedPackages: Set<String>,
+        val bannedWebsites: Set<String> = emptySet(),
         val scheduleEnabled: Boolean,
         val scheduleStartMinute: Int,
         val scheduleEndMinute: Int,
@@ -38,7 +39,10 @@ object AppBlockerPolicy {
         val snoozeDurationMinutes: Int,
         val usedSecondsToday: Long,
         val snoozeUntilMs: Long,
-    )
+    ) {
+        val hasAnyBannedTargets: Boolean
+            get() = bannedPackages.isNotEmpty() || bannedWebsites.isNotEmpty()
+    }
 
     sealed interface BlockReason {
         data class Schedule(val endMinuteOfDay: Int) : BlockReason
@@ -118,6 +122,94 @@ object AppBlockerPolicy {
         return (cal.timeInMillis - nowMs).coerceAtLeast(1L)
     }
 
+    /**
+     * Normalizes user input (URL or bare domain) into a clean lowercase domain for the banlist.
+     * Strips scheme, `www.` / `m.` / `mobile.` prefixes, path/query/fragment, and port.
+     * Returns null if the input does not look like a valid domain.
+     */
+    fun normalizeDomain(raw: String): String? {
+        val trimmed = raw.trim().lowercase(Locale.US)
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        val noScheme = trimmed
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("//")
+        val authority = noScheme
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringAfter('@')
+            .substringBefore(':')
+            .trimEnd('.')
+        val stripped = when {
+            authority.startsWith("www.") -> authority.removePrefix("www.")
+            authority.startsWith("mobile.") -> authority.removePrefix("mobile.")
+            authority.startsWith("m.") -> authority.removePrefix("m.")
+            else -> authority
+        }
+        if (stripped.length < 3 || !stripped.contains('.')) return null
+        if (stripped.startsWith('.') || stripped.endsWith('.') || stripped.contains("..")) return null
+        val domainRegex = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$")
+        return if (domainRegex.matches(stripped)) stripped else null
+    }
+
+    /**
+     * Extracts the lowercase host from a browser address bar string (which may omit `https://`,
+     * e.g. `m.youtube.com/watch?v=...` or `reddit.com/r/android`). Returns null for search queries
+     * or internal browser pages like `chrome://` / `about:blank`.
+     */
+    fun extractHostFromUrlBar(rawUrlBarText: String): String? {
+        val trimmed = rawUrlBarText.trim().lowercase(Locale.US)
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        if (trimmed.startsWith("about:") || trimmed.startsWith("chrome:") ||
+            trimmed.startsWith("chrome-native:") || trimmed.startsWith("file:") ||
+            trimmed.startsWith("javascript:") || trimmed.startsWith("data:")
+        ) {
+            return null
+        }
+        val noScheme = trimmed
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("//")
+        val host = noScheme
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringAfter('@')
+            .substringBefore(':')
+            .trimEnd('.')
+        if (!host.contains('.') || host.startsWith('.') || host.endsWith('.')) return null
+        return host
+    }
+
+    /**
+     * Returns the matched banlist domain if [urlBarText] resolves to a banned domain or any of its
+     * subdomains (e.g. `old.reddit.com` or `m.youtube.com`), or null otherwise.
+     */
+    fun matchingBannedWebsite(urlBarText: String, bannedWebsites: Set<String>): String? {
+        if (bannedWebsites.isEmpty()) return null
+        val host = extractHostFromUrlBar(urlBarText) ?: return null
+        for (rawBanned in bannedWebsites) {
+            val banned = rawBanned.trim().lowercase(Locale.US)
+            if (banned.isEmpty()) continue
+            if (host == banned || host.endsWith(".$banned")) {
+                return banned
+            }
+        }
+        return null
+    }
+
+    /** Evaluates whether a matched banned website should be blocked right now. */
+    fun evaluateWebsite(
+        config: Config,
+        matchedDomain: String,
+        nowMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Decision {
+        if (!config.enabled || matchedDomain.isBlank()) return Decision.Allowed()
+        return evaluateActiveRules(config, nowMs, timeZone)
+    }
+
     /** Evaluates whether [packageName] should be blocked right now. */
     fun evaluate(
         config: Config,
@@ -133,7 +225,14 @@ object AppBlockerPolicy {
         if (packageName !in config.bannedPackages) {
             return Decision.Allowed()
         }
+        return evaluateActiveRules(config, nowMs, timeZone)
+    }
 
+    private fun evaluateActiveRules(
+        config: Config,
+        nowMs: Long,
+        timeZone: TimeZone,
+    ): Decision {
         // Active emergency snooze bypasses both schedule and daily limit until its deadline.
         if (config.snoozeUntilMs > nowMs) {
             return Decision.Allowed(snoozeRemainingMs = config.snoozeUntilMs - nowMs)
@@ -175,7 +274,7 @@ object AppBlockerPolicy {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Boolean {
-        if (!config.enabled || config.bannedPackages.isEmpty()) return false
+        if (!config.enabled || !config.hasAnyBannedTargets) return false
         if (config.snoozeUntilMs > nowMs) return false
         if (config.scheduleEnabled && isInScheduleWindow(
                 minuteOfDay(nowMs, timeZone),
@@ -198,7 +297,7 @@ object AppBlockerPolicy {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): BlockReason? {
-        if (!config.enabled || config.bannedPackages.isEmpty()) return null
+        if (!config.enabled || !config.hasAnyBannedTargets) return null
         if (config.snoozeUntilMs > nowMs) return null
         if (config.scheduleEnabled && isInScheduleWindow(
                 minuteOfDay(nowMs, timeZone),

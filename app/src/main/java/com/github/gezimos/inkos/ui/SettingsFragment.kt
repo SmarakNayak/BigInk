@@ -160,6 +160,9 @@ import com.github.gezimos.inkos.ui.dialogs.SearchFoldersSheet
 import com.github.gezimos.inkos.services.ActionService
 import com.github.gezimos.inkos.helper.AppBlockerPolicy
 import com.github.gezimos.inkos.helper.AppBlockerStore
+import com.github.gezimos.inkos.ui.dialogs.BanlistAppEntry
+import com.github.gezimos.inkos.ui.dialogs.BanlistAppsSheet
+import com.github.gezimos.inkos.ui.dialogs.BanlistWebsitesSheet
 import com.github.gezimos.inkos.ui.dialogs.SnoozePledgeSheet
 import com.github.gezimos.inkos.ui.dialogs.TimeOfDayPickerSheet
 import com.github.gezimos.common.openAccessibilitySettings
@@ -3130,6 +3133,27 @@ class SettingsFragment : Fragment() {
             }
         )
 
+        SettingsSelect(
+            title = stringResource(R.string.app_blocker_websites),
+            option = stringResource(R.string.app_blocker_websites_count_fmt, config.bannedWebsites.size),
+            fontSize = titleFontSize,
+            description = stringResource(R.string.desc_app_blocker_websites),
+            onClick = {
+                dialogBuilder.showSheet {
+                    BanlistWebsitesSheet(
+                        initialWebsites = config.bannedWebsites,
+                        allowRemoval = !isLocked,
+                        onConfirm = { updated ->
+                            val finalSites = if (!isLocked) updated else updated + config.bannedWebsites
+                            prefs.appBlockerWebsites = finalSites
+                            notifyBlockerChanged()
+                        },
+                        onDismiss = { dialogBuilder.dismissAll() }
+                    )
+                }
+            }
+        )
+
         SettingsTitle(text = stringResource(R.string.app_blocker_section_schedule), fontSize = titleFontSize)
 
         SettingsSwitch(
@@ -3340,32 +3364,25 @@ class SettingsFragment : Fragment() {
                 )
             }
             val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
-            val sortedApps = allApps.sortedWith(
-                compareByDescending<AppInfo> { initialSelected.contains(it.packageName) }
-                    .then(compareBy(collator) { it.label })
-            )
-            val appLabels = sortedApps.map { it.label }
-            val appPackages = sortedApps.map { it.packageName }
-            val checkedItems = appPackages.map { pkg -> initialSelected.contains(pkg) }.toBooleanArray()
+            val sortedEntries = allApps
+                .sortedWith(
+                    compareByDescending<AppInfo> { initialSelected.contains(it.packageName) }
+                        .then(compareBy(collator) { it.label })
+                )
+                .map { BanlistAppEntry(label = it.label, packageName = it.packageName) }
 
-            dialogBuilder.showMultiChoiceDialog(
-                context = requireContext(),
-                title = getString(R.string.app_blocker_banlist),
-                items = appLabels.toTypedArray(),
-                initialChecked = checkedItems,
-                maxHeightRatio = 0.60f,
-                iconPackages = appPackages.toTypedArray(),
-                showSelectAll = false,
-                onConfirm = { selectedIndices ->
-                    val chosen = selectedIndices.map { appPackages[it] }.toSet()
-                    if (!allowRemoval && !chosen.containsAll(initialSelected)) {
-                        requireContext().showShortToast(getString(R.string.app_blocker_add_only_toast))
-                        onConfirm(chosen + initialSelected)
-                    } else {
-                        onConfirm(chosen)
-                    }
-                }
-            )
+            dialogBuilder.showSheet {
+                BanlistAppsSheet(
+                    apps = sortedEntries,
+                    initialSelected = initialSelected,
+                    allowRemoval = allowRemoval,
+                    onConfirm = { chosen ->
+                        val finalSelection = if (!allowRemoval) chosen + initialSelected else chosen
+                        onConfirm(finalSelection)
+                    },
+                    onDismiss = { dialogBuilder.dismissAll() }
+                )
+            }
         }
     }
 

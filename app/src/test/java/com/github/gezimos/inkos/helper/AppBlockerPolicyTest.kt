@@ -125,4 +125,31 @@ class AppBlockerPolicyTest {
         assertFalse(AppBlockerPolicy.isLikelyPaste("This", "This "))
         assertTrue(AppBlockerPolicy.isLikelyPaste("", AppBlockerPolicy.SNOOZE_PLEDGE))
     }
+
+    @Test
+    fun domainNormalizationAndSubdomainMatchingWork() {
+        assertEquals("reddit.com", AppBlockerPolicy.normalizeDomain("https://www.reddit.com/r/Bigme"))
+        assertEquals("youtube.com", AppBlockerPolicy.normalizeDomain("m.youtube.com/shorts/123"))
+        assertEquals("x.com", AppBlockerPolicy.normalizeDomain("X.COM"))
+        assertEquals("news.ycombinator.com", AppBlockerPolicy.normalizeDomain("https://news.ycombinator.com/"))
+        assertEquals(null, AppBlockerPolicy.normalizeDomain("not a domain"))
+        assertEquals(null, AppBlockerPolicy.normalizeDomain("localhost"))
+
+        val banned = setOf("reddit.com", "youtube.com", "x.com")
+        assertEquals("reddit.com", AppBlockerPolicy.matchingBannedWebsite("old.reddit.com/r/android", banned))
+        assertEquals("youtube.com", AppBlockerPolicy.matchingBannedWebsite("https://m.youtube.com/watch?v=1", banned))
+        assertEquals("x.com", AppBlockerPolicy.matchingBannedWebsite("x.com/home", banned))
+        assertEquals(null, AppBlockerPolicy.matchingBannedWebsite("notx.com/home", banned))
+        assertEquals(null, AppBlockerPolicy.matchingBannedWebsite("weather sydney", banned))
+        assertEquals(null, AppBlockerPolicy.matchingBannedWebsite("about:blank", banned))
+    }
+
+    @Test
+    fun websiteEvaluationSharesScheduleAndDailyPool() {
+        val cfg = baseConfig(banned = emptySet(), usedSec = 1800L).copy(bannedWebsites = setOf("reddit.com"))
+        val dayNow = timeMs(2026, 12, 10, 14, 0)
+        assertTrue(AppBlockerPolicy.isEditingLocked(cfg, dayNow, tz))
+        val decision = AppBlockerPolicy.evaluateWebsite(cfg, "reddit.com", dayNow, tz)
+        assertTrue(decision is AppBlockerPolicy.Decision.Blocked)
+    }
 }

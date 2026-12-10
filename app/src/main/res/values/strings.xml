@@ -1195,4 +1195,18 @@
     <string name="app_blocker_status_schedule_only_fmt">Blocks at %1$s</string>
     <string name="app_blocker_hour">Hour</string>
     <string name="app_blocker_minute">Minute</string>
+    <string name="app_blocker_websites">Banlist websites</string>
+    <string name="desc_app_blocker_websites">Websites blocked in Chrome and other browsers (shares schedule and daily limit)</string>
+    <string name="app_blocker_websites_count_fmt">%1$d sites</string>
+    <string name="app_blocker_banlist_title_fmt">Banlist apps (%1$d)</string>
+    <string name="app_blocker_websites_title_fmt">Banlist websites (%1$d)</string>
+    <string name="app_blocker_filter_all_fmt">All (%1$d)</string>
+    <string name="app_blocker_filter_selected_fmt">Selected (%1$d)</string>
+    <string name="app_blocker_banned_tag">BANNED</string>
+    <string name="app_blocker_website_hint">e.g. reddit.com</string>
+    <string name="app_blocker_website_add">Add</string>
+    <string name="app_blocker_website_invalid">Enter a valid domain (e.g. reddit.com)</string>
+    <string name="app_blocker_website_empty">No websites banned yet. Add a domain above or tap a quick suggestion.</string>
+    <string name="app_blocker_website_quick_add">Quick add</string>
+    <string name="app_blocker_website_remove_locked">Removing websites is locked while blocking is active</string>
 </resources>

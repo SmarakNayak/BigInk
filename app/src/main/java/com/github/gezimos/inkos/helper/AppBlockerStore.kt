@@ -43,6 +43,7 @@ object AppBlockerStore {
         return AppBlockerPolicy.Config(
             enabled = prefs.appBlockerEnabled,
             bannedPackages = prefs.appBlockerPackages,
+            bannedWebsites = prefs.appBlockerWebsites,
             scheduleEnabled = prefs.appBlockerScheduleEnabled,
             scheduleStartMinute = prefs.appBlockerScheduleStartMinute,
             scheduleEndMinute = prefs.appBlockerScheduleEndMinute,
@@ -110,7 +111,7 @@ object AppBlockerStore {
 
     fun formatSummary(context: Context, config: AppBlockerPolicy.Config, nowMs: Long = System.currentTimeMillis()): String {
         if (!config.enabled) return context.getString(R.string.app_blocker_status_off)
-        if (config.bannedPackages.isEmpty()) return context.getString(R.string.app_blocker_status_no_apps)
+        if (!config.hasAnyBannedTargets) return context.getString(R.string.app_blocker_status_no_apps)
         if (config.snoozeUntilMs > nowMs) {
             val leftSec = ((config.snoozeUntilMs - nowMs) / 1000L).coerceAtLeast(1L)
             return context.getString(

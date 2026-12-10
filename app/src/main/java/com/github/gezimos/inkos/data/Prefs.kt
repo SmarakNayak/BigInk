@@ -83,6 +83,7 @@ private const val EDGE_SWIPE_BACK_ENABLED = "EDGE_SWIPE_BACK_ENABLED"
 // App Blocker (banlist, quiet-hours schedule, shared daily time limit, emergency snooze)
 private const val APP_BLOCKER_ENABLED = "APP_BLOCKER_ENABLED"
 private const val APP_BLOCKER_PACKAGES = "APP_BLOCKER_PACKAGES"
+private const val APP_BLOCKER_WEBSITES = "APP_BLOCKER_WEBSITES"
 private const val APP_BLOCKER_SCHEDULE_ENABLED = "APP_BLOCKER_SCHEDULE_ENABLED"
 private const val APP_BLOCKER_SCHEDULE_START_MINUTE = "APP_BLOCKER_SCHEDULE_START_MINUTE"
 private const val APP_BLOCKER_SCHEDULE_END_MINUTE = "APP_BLOCKER_SCHEDULE_END_MINUTE"
@@ -763,6 +764,10 @@ class Prefs(val context: Context) {
     var appBlockerPackages: Set<String>
         get() = prefs.getStringSet(APP_BLOCKER_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(APP_BLOCKER_PACKAGES, value.toSet()) }
+
+    var appBlockerWebsites: Set<String>
+        get() = prefs.getStringSet(APP_BLOCKER_WEBSITES, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(APP_BLOCKER_WEBSITES, value.toSet()) }
 
     var appBlockerScheduleEnabled: Boolean
         get() = prefs.getBoolean(APP_BLOCKER_SCHEDULE_ENABLED, true)

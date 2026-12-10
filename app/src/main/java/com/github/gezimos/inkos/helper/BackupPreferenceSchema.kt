@@ -26,6 +26,7 @@ object BackupPreferenceSchema {
         "APP_BLOCKER_SNOOZE_UNTIL_MS" to BackupJsonValidator.ValueType.LONG,
         "APP_BLOCKER_USAGE_DATE" to BackupJsonValidator.ValueType.STRING,
         "APP_BLOCKER_USAGE_SECONDS" to BackupJsonValidator.ValueType.LONG,
+        "APP_BLOCKER_WEBSITES" to BackupJsonValidator.ValueType.SET,
         "APP_DRAWER_ALIGNMENT" to BackupJsonValidator.ValueType.INTEGER,
         "APP_DRAWER_APPS_PER_PAGE_CACHE" to BackupJsonValidator.ValueType.INTEGER,
         "APP_DRAWER_AUTO_LAUNCH" to BackupJsonValidator.ValueType.BOOLEAN,

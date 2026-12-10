@@ -1194,4 +1194,18 @@
  <string name="app_blocker_status_schedule_only_fmt">%1$s 开始拦截</string>
  <string name="app_blocker_hour">小时</string>
  <string name="app_blocker_minute">分钟</string>
+ <string name="app_blocker_websites">黑名单网站</string>
+ <string name="desc_app_blocker_websites">在 Chrome 等浏览器中拦截的网站（共用屏蔽时段与每日时长上限）</string>
+ <string name="app_blocker_websites_count_fmt">%1$d 个网站</string>
+ <string name="app_blocker_banlist_title_fmt">黑名单应用（%1$d）</string>
+ <string name="app_blocker_websites_title_fmt">黑名单网站（%1$d）</string>
+ <string name="app_blocker_filter_all_fmt">全部（%1$d）</string>
+ <string name="app_blocker_filter_selected_fmt">已选（%1$d）</string>
+ <string name="app_blocker_banned_tag">已拦截</string>
+ <string name="app_blocker_website_hint">例如 reddit.com</string>
+ <string name="app_blocker_website_add">添加</string>
+ <string name="app_blocker_website_invalid">请输入有效域名（例如 reddit.com）</string>
+ <string name="app_blocker_website_empty">尚未添加任何黑名单网站。请在上方输入域名或点击快捷添加。</string>
+ <string name="app_blocker_website_quick_add">快捷添加</string>
+ <string name="app_blocker_website_remove_locked">拦截生效期间无法移出黑名单网站</string>
 </resources>

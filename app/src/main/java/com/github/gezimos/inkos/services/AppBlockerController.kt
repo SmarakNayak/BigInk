@@ -23,6 +23,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -35,11 +36,11 @@ import com.github.gezimos.inkos.helper.AppBlockerStore
 import com.github.gezimos.inkos.helper.utils.VibrationHelper
 
 /**
- * Real-time foreground session tracker and system-wide enforcer for BigInk's App Blocker.
+ * Real-time foreground session tracker and system-wide enforcer for BigInk's App & Website Blocker.
  *
- * Owned by [ActionService]. Counts active foreground seconds across all banlist apps in a shared
- * daily pool, pauses automatically when the screen turns off, and immediately kicks back to Home
- * with a clean e-ink Blocked overlay when quiet hours start or the daily limit is reached.
+ * Owned by [ActionService]. Counts active foreground seconds across all banlist apps and banlist
+ * websites in a single shared daily pool, pauses when the screen turns off, and immediately kicks
+ * back to Home with a clean e-ink Blocked overlay when quiet hours start or the daily limit hits.
  */
 class AppBlockerController(private val service: AccessibilityService) {
 
@@ -50,6 +51,8 @@ class AppBlockerController(private val service: AccessibilityService) {
 
     private var started = false
     private var activeBannedPackage: String? = null
+    private var activeBannedWebsite: String? = null
+    private var activeBrowserPackage: String? = null
     private var lastFlushElapsedMs: Long = 0L
     private var lastKnownForegroundPackage: String? = null
     private var lastKickElapsedMs: Long = 0L
@@ -68,21 +71,45 @@ class AppBlockerController(private val service: AccessibilityService) {
     private val enforceRunnable = Runnable {
         if (!started) return@Runnable
         flushActiveSession()
+        val bannedSite = activeBannedWebsite
+        if (bannedSite != null && activeBrowserPackage != null) {
+            evaluateWebsite(bannedSite, fromTimer = true)
+            return@Runnable
+        }
         val pkg = activeBannedPackage ?: resolveTopApplicationPackage() ?: return@Runnable
         evaluatePackage(pkg, fromTimer = true)
     }
 
     private val periodicFlushRunnable = object : Runnable {
         override fun run() {
-            if (!started || activeBannedPackage == null) return
+            if (!started || !isTrackingSession()) return
             flushActiveSession()
-            // Re-evaluate in case midnight rolled over or rules changed.
+            val site = activeBannedWebsite
             val pkg = activeBannedPackage
-            if (pkg != null) {
+            if (site != null && activeBrowserPackage != null) {
+                evaluateWebsite(site, fromTimer = true)
+            } else if (pkg != null) {
                 evaluatePackage(pkg, fromTimer = true)
             }
-            if (activeBannedPackage != null) {
+            if (isTrackingSession()) {
                 handler.postDelayed(this, PERIODIC_FLUSH_MS)
+            }
+        }
+    }
+
+    /**
+     * Lightweight URL-bar poller active ONLY while a supported browser is in the foreground and
+     * the website banlist is non-empty. Avoids subscribing globally to TYPE_WINDOW_CONTENT_CHANGED
+     * (which would slow down SystemUI notification shade / Control Center dragging).
+     */
+    private val browserPollRunnable = object : Runnable {
+        override fun run() {
+            if (!started || activeBrowserPackage == null) return
+            if (isScreenInteractiveAndUnlocked()) {
+                checkActiveBrowserUrl()
+            }
+            if (activeBrowserPackage != null) {
+                handler.postDelayed(this, BROWSER_POLL_MS)
             }
         }
     }
@@ -107,34 +134,40 @@ class AppBlockerController(private val service: AccessibilityService) {
         started = false
         flushActiveSession()
         stopTracking()
+        stopBrowserPolling()
         dismissBlockedOverlay()
         try {
             service.unregisterReceiver(screenReceiver)
         } catch (_: Exception) {}
     }
 
-    /** Returns unflushed seconds from an ongoing banlist session, if any. */
+    private fun isTrackingSession(): Boolean =
+        activeBannedPackage != null || activeBannedWebsite != null
+
+    /** Returns unflushed seconds from an ongoing banlist app or website session, if any. */
     fun liveUnflushedSeconds(): Long {
-        if (activeBannedPackage == null || lastFlushElapsedMs <= 0L) return 0L
+        if (!isTrackingSession() || lastFlushElapsedMs <= 0L) return 0L
         val elapsedMs = (SystemClock.elapsedRealtime() - lastFlushElapsedMs).coerceAtLeast(0L)
         return elapsedMs / 1000L
     }
 
-    /** Called when rules or snooze state change in Settings. */
+    /** Called when rules, banlists, or snooze state change in Settings. */
     fun refreshNow() {
         if (!started) return
         flushActiveSession()
         val prefs = Prefs(service.applicationContext)
         if (!prefs.appBlockerEnabled) {
             stopTracking()
+            stopBrowserPolling()
             dismissBlockedOverlay()
             return
         }
         val pkg = resolveTopApplicationPackage() ?: lastKnownForegroundPackage
         if (pkg != null) {
-            evaluatePackage(pkg, fromTimer = false)
+            handleForegroundPackage(pkg, forceReevaluate = true)
         } else {
             stopTracking()
+            stopBrowserPolling()
         }
     }
 
@@ -146,13 +179,13 @@ class AppBlockerController(private val service: AccessibilityService) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 val pkg = event.packageName?.toString()
                 if (pkg != null && !isTransientPackage(pkg)) {
-                    handleForegroundPackage(pkg)
+                    handleForegroundPackage(pkg, forceReevaluate = false)
                 } else {
-                    resolveTopApplicationPackage()?.let { handleForegroundPackage(it) }
+                    resolveTopApplicationPackage()?.let { handleForegroundPackage(it, forceReevaluate = false) }
                 }
             }
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
-                resolveTopApplicationPackage()?.let { handleForegroundPackage(it) }
+                resolveTopApplicationPackage()?.let { handleForegroundPackage(it, forceReevaluate = false) }
             }
         }
     }
@@ -165,19 +198,21 @@ class AppBlockerController(private val service: AccessibilityService) {
         handler.post {
             if (!started) return@post
             triggerBlockHaptic()
-            showBlockedOverlay(packageName, reason)
+            val label = AppBlockerStore.resolveAppLabel(service, packageName)
+            showBlockedOverlay(label, reason)
         }
     }
 
     private fun onScreenOff() {
         flushActiveSession()
         stopTracking()
+        stopBrowserPolling()
     }
 
     private fun onScreenActive() {
         if (!started || !isScreenInteractiveAndUnlocked()) return
         val pkg = resolveTopApplicationPackage() ?: lastKnownForegroundPackage ?: return
-        handleForegroundPackage(pkg)
+        handleForegroundPackage(pkg, forceReevaluate = true)
     }
 
     private fun isScreenInteractiveAndUnlocked(): Boolean {
@@ -194,17 +229,27 @@ class AppBlockerController(private val service: AccessibilityService) {
         return interactive && !locked
     }
 
-    private fun handleForegroundPackage(packageName: String) {
+    private fun handleForegroundPackage(packageName: String, forceReevaluate: Boolean) {
+        val changed = packageName != lastKnownForegroundPackage
         lastKnownForegroundPackage = packageName
-        if (packageName == activeBannedPackage) {
-            // Still in the same banned app; only re-evaluate if overlay is gone and no timer pending.
+
+        if (!changed && !forceReevaluate) {
+            if (packageName == activeBrowserPackage) {
+                checkActiveBrowserUrl()
+            }
             return
         }
-        // Switching away from any previously tracked banned app.
-        if (activeBannedPackage != null) {
-            flushActiveSession()
-            stopTracking()
+
+        if (changed) {
+            if (isTrackingSession()) {
+                flushActiveSession()
+                stopTracking()
+            }
+            if (activeBrowserPackage != null && activeBrowserPackage != packageName) {
+                stopBrowserPolling()
+            }
         }
+
         evaluatePackage(packageName, fromTimer = false)
     }
 
@@ -221,29 +266,177 @@ class AppBlockerController(private val service: AccessibilityService) {
         when (decision) {
             is AppBlockerPolicy.Decision.Blocked -> {
                 stopTracking()
-                enforceBlock(packageName, decision.reason, fromTimer)
+                stopBrowserPolling()
+                val label = AppBlockerStore.resolveAppLabel(service, packageName)
+                enforceBlock(label, decision.reason, isWebsite = false, fromTimer = fromTimer)
             }
             is AppBlockerPolicy.Decision.Allowed -> {
                 val prefs = Prefs(service.applicationContext)
-                val isBanned = prefs.appBlockerEnabled && packageName in prefs.appBlockerPackages
-                if (isBanned) {
-                    startOrRescheduleTracking(packageName, decision)
+                val isBannedApp = prefs.appBlockerEnabled && packageName in prefs.appBlockerPackages
+                if (isBannedApp) {
+                    stopBrowserPolling()
+                    startOrRescheduleTracking(packageName = packageName, websiteDomain = null, allowed = decision)
                 } else {
+                    if (activeBannedPackage != null) {
+                        stopTracking()
+                    }
+                    // If this is a supported browser and website banlist is active, monitor its URL bar.
+                    if (prefs.appBlockerEnabled &&
+                        prefs.appBlockerWebsites.isNotEmpty() &&
+                        BROWSER_URL_BAR_IDS.containsKey(packageName)
+                    ) {
+                        startBrowserPolling(packageName)
+                    } else {
+                        stopBrowserPolling()
+                        if (activeBannedWebsite != null) {
+                            flushActiveSession()
+                            stopTracking()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startBrowserPolling(browserPackage: String) {
+        val alreadyPolling = activeBrowserPackage == browserPackage
+        activeBrowserPackage = browserPackage
+        checkActiveBrowserUrl()
+        if (!alreadyPolling && activeBrowserPackage == browserPackage) {
+            handler.removeCallbacks(browserPollRunnable)
+            handler.postDelayed(browserPollRunnable, BROWSER_POLL_MS)
+        }
+    }
+
+    private fun stopBrowserPolling() {
+        handler.removeCallbacks(browserPollRunnable)
+        activeBrowserPackage = null
+    }
+
+    private fun checkActiveBrowserUrl() {
+        val browserPkg = activeBrowserPackage ?: return
+        val prefs = Prefs(service.applicationContext)
+        val bannedSites = prefs.appBlockerWebsites
+        if (!prefs.appBlockerEnabled || bannedSites.isEmpty()) {
+            stopBrowserPolling()
+            if (activeBannedWebsite != null) {
+                flushActiveSession()
+                stopTracking()
+            }
+            return
+        }
+
+        val urlRead = readBrowserUrlBar(browserPkg)
+        when (urlRead) {
+            is UrlBarResult.Focused -> {
+                // User is actively typing in the address bar — don't interrupt mid-input.
+                return
+            }
+            is UrlBarResult.Hidden -> {
+                // Browser auto-hid its toolbar on scroll: retain any active banned-site session
+                // and keep enforcing its timer rather than dropping tracking!
+                val currentSite = activeBannedWebsite
+                if (currentSite != null) {
+                    evaluateWebsite(currentSite, fromTimer = false)
+                }
+                return
+            }
+            is UrlBarResult.Visible -> {
+                val matched = AppBlockerPolicy.matchingBannedWebsite(urlRead.urlText, bannedSites)
+                if (matched != null) {
+                    evaluateWebsite(matched, fromTimer = false)
+                } else if (activeBannedWebsite != null) {
+                    // User navigated away to an allowed website.
+                    flushActiveSession()
                     stopTracking()
                 }
             }
         }
     }
 
+    private fun evaluateWebsite(domain: String, fromTimer: Boolean) {
+        val nowMs = System.currentTimeMillis()
+        val liveExtra = if (activeBannedWebsite == domain) liveUnflushedSeconds() else 0L
+        val config = AppBlockerStore.readConfig(service, nowMs, extraLiveSeconds = liveExtra)
+        val decision = AppBlockerPolicy.evaluateWebsite(config, domain, nowMs)
+
+        when (decision) {
+            is AppBlockerPolicy.Decision.Blocked -> {
+                flushActiveSession()
+                stopTracking()
+                stopBrowserPolling()
+                enforceBlock(domain, decision.reason, isWebsite = true, fromTimer = fromTimer)
+            }
+            is AppBlockerPolicy.Decision.Allowed -> {
+                startOrRescheduleTracking(packageName = null, websiteDomain = domain, allowed = decision)
+            }
+        }
+    }
+
+    private sealed interface UrlBarResult {
+        data object Focused : UrlBarResult
+        data object Hidden : UrlBarResult
+        data class Visible(val urlText: String) : UrlBarResult
+    }
+
+    private fun readBrowserUrlBar(browserPackage: String): UrlBarResult {
+        val candidateIds = BROWSER_URL_BAR_IDS[browserPackage] ?: return UrlBarResult.Hidden
+        val root = findApplicationRoot(browserPackage) ?: return UrlBarResult.Hidden
+
+        for (viewId in candidateIds) {
+            val nodes = try {
+                root.findAccessibilityNodeInfosByViewId(viewId)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (nodes.isEmpty()) continue
+            val node = nodes[0]
+            val focused = node.isFocused
+            val text = node.text?.toString()?.trim().orEmpty()
+            return if (focused) {
+                UrlBarResult.Focused
+            } else if (text.isNotEmpty()) {
+                UrlBarResult.Visible(text)
+            } else {
+                UrlBarResult.Hidden
+            }
+        }
+        return UrlBarResult.Hidden
+    }
+
+    private fun findApplicationRoot(targetPackage: String): AccessibilityNodeInfo? {
+        val windows = try {
+            service.windows
+        } catch (_: Exception) {
+            null
+        }
+        if (windows != null) {
+            for (w in windows) {
+                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val root = try { w.root } catch (_: Exception) { null } ?: continue
+                if (root.packageName?.toString() == targetPackage) {
+                    return root
+                }
+            }
+        }
+        val activeRoot = try { service.rootInActiveWindow } catch (_: Exception) { null }
+        return if (activeRoot?.packageName?.toString() == targetPackage) activeRoot else null
+    }
+
     private fun startOrRescheduleTracking(
-        packageName: String,
-        allowed: AppBlockerPolicy.Decision.Allowed
+        packageName: String?,
+        websiteDomain: String?,
+        allowed: AppBlockerPolicy.Decision.Allowed,
     ) {
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (activeBannedPackage != packageName) {
+        val sameTarget = (packageName != null && activeBannedPackage == packageName) ||
+            (websiteDomain != null && activeBannedWebsite == websiteDomain)
+        if (!sameTarget) {
+            if (isTrackingSession()) flushActiveSession()
             activeBannedPackage = packageName
+            activeBannedWebsite = websiteDomain
             lastFlushElapsedMs = nowElapsed
-            Log.i(TAG, "Tracking banlist session: $packageName")
+            Log.i(TAG, "Tracking banlist session: ${packageName ?: websiteDomain}")
         } else if (lastFlushElapsedMs <= 0L) {
             lastFlushElapsedMs = nowElapsed
         }
@@ -259,18 +452,16 @@ class AppBlockerController(private val service: AccessibilityService) {
     }
 
     private fun flushActiveSession() {
-        val pkg = activeBannedPackage ?: return
+        val label = activeBannedPackage ?: activeBannedWebsite ?: return
         if (lastFlushElapsedMs <= 0L) return
         val nowElapsed = SystemClock.elapsedRealtime()
         val deltaSec = ((nowElapsed - lastFlushElapsedMs).coerceAtLeast(0L)) / 1000L
         if (deltaSec > 0L) {
-            // Only count elapsed time against the daily pool when NOT currently snoozed
-            // (or advance the flush marker regardless so post-snooze doesn't back-charge snooze time).
             val prefs = Prefs(service.applicationContext)
             val nowMs = System.currentTimeMillis()
             if (prefs.appBlockerSnoozeUntilMs <= nowMs) {
                 val total = AppBlockerStore.addUsageSeconds(prefs, deltaSec, nowMs)
-                Log.d(TAG, "Flushed +${deltaSec}s for $pkg -> total today ${total}s")
+                Log.d(TAG, "Flushed +${deltaSec}s for $label -> total today ${total}s")
             }
             lastFlushElapsedMs += deltaSec * 1000L
         }
@@ -280,37 +471,48 @@ class AppBlockerController(private val service: AccessibilityService) {
         handler.removeCallbacks(enforceRunnable)
         handler.removeCallbacks(periodicFlushRunnable)
         activeBannedPackage = null
+        activeBannedWebsite = null
         lastFlushElapsedMs = 0L
     }
 
     private fun enforceBlock(
-        packageName: String,
+        displayLabel: String,
         reason: AppBlockerPolicy.BlockReason,
-        fromTimer: Boolean
+        isWebsite: Boolean,
+        fromTimer: Boolean,
     ) {
         val nowElapsed = SystemClock.elapsedRealtime()
         if (!fromTimer && blockedOverlayView != null && (nowElapsed - lastKickElapsedMs) < 500L) {
             return
         }
         lastKickElapsedMs = nowElapsed
-        Log.i(TAG, "Blocking $packageName ($reason)")
+        Log.i(TAG, "Blocking $displayLabel (website=$isWebsite, reason=$reason)")
         triggerBlockHaptic()
-        try {
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-        } catch (e: Exception) {
-            Log.w(TAG, "GLOBAL_ACTION_HOME failed", e)
+
+        if (isWebsite) {
+            // Back navigates off the banned page in the browser so Chrome isn't stuck on it next time,
+            // then Home ensures the user is returned cleanly to the launcher.
+            try { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) } catch (_: Exception) {}
+            handler.postDelayed({
+                try { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) } catch (_: Exception) {}
+            }, 120L)
+        } else {
+            try {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            } catch (e: Exception) {
+                Log.w(TAG, "GLOBAL_ACTION_HOME failed", e)
+            }
         }
-        showBlockedOverlay(packageName, reason)
+        showBlockedOverlay(displayLabel, reason)
     }
 
-    private fun showBlockedOverlay(packageName: String, reason: AppBlockerPolicy.BlockReason) {
+    private fun showBlockedOverlay(displayLabel: String, reason: AppBlockerPolicy.BlockReason) {
         val windowManager = wm ?: return
         dismissBlockedOverlay()
 
         val prefs = Prefs(service.applicationContext)
         val bgColor = prefs.backgroundColor
         val textColor = prefs.textColor
-        val appLabel = AppBlockerStore.resolveAppLabel(service, packageName)
         val reasonText = AppBlockerStore.formatBlockReason(service, reason)
         val density = service.resources.displayMetrics.density
         val dp = { v: Int -> (v * density).toInt() }
@@ -355,7 +557,7 @@ class AppBlockerController(private val service: AccessibilityService) {
         }
 
         val titleView = TextView(service).apply {
-            text = appLabel
+            text = displayLabel
             setTextColor(textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
             typeface = Typeface.DEFAULT_BOLD
@@ -510,12 +712,34 @@ class AppBlockerController(private val service: AccessibilityService) {
     companion object {
         private const val TAG = "AppBlocker"
         private const val PERIODIC_FLUSH_MS = 15_000L
+        private const val BROWSER_POLL_MS = 1_000L
+
         private val TRANSIENT_PACKAGES = setOf(
             "android",
             "com.android.systemui",
             "com.xrz.standby",
             "com.xrz.sys.control",
             "com.xrz.hoverballdemo",
+        )
+
+        private val BROWSER_URL_BAR_IDS: Map<String, List<String>> = mapOf(
+            "com.android.chrome" to listOf("com.android.chrome:id/url_bar"),
+            "com.chrome.beta" to listOf("com.chrome.beta:id/url_bar"),
+            "com.chrome.dev" to listOf("com.chrome.dev:id/url_bar"),
+            "com.chrome.canary" to listOf("com.chrome.canary:id/url_bar"),
+            "com.brave.browser" to listOf("com.brave.browser:id/url_bar"),
+            "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/url_bar"),
+            "com.vivaldi.browser" to listOf("com.vivaldi.browser:id/url_bar"),
+            "com.kiwibrowser.browser" to listOf("com.kiwibrowser.browser:id/url_bar"),
+            "org.cromite.cromite" to listOf("org.cromite.cromite:id/url_bar"),
+            "info.plateaukao.einkbro" to listOf("info.plateaukao.einkbro:id/url_bar", "info.plateaukao.einkbro:id/main_omnibox_input"),
+            "com.opera.browser" to listOf("com.opera.browser:id/url_field"),
+            "com.opera.mini.native" to listOf("com.opera.mini.native:id/url_field"),
+            "com.duckduckgo.mobile.android" to listOf("com.duckduckgo.mobile.android:id/omnibarTextInput"),
+            "org.mozilla.firefox" to listOf("org.mozilla.firefox:id/mozac_browser_toolbar_url_view"),
+            "org.mozilla.fenix" to listOf("org.mozilla.fenix:id/mozac_browser_toolbar_url_view"),
+            "org.mozilla.focus" to listOf("org.mozilla.focus:id/display_url"),
+            "com.sec.android.app.sbrowser" to listOf("com.sec.android.app.sbrowser:id/location_bar_edit_text"),
         )
     }
 }
