@@ -10,6 +10,8 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.hardware.display.DisplayManager
+import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -21,7 +23,10 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
+import android.view.SurfaceControl
+import android.view.SurfaceControlViewHost
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -73,7 +78,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
                 ticks = 0
                 refreshWfcState()
             }
-            if (wfcActive && view?.visibility == View.VISIBLE) scheduleRelayout()
+            if (wfcActive && (attachedVisible || view?.visibility == View.VISIBLE)) scheduleRelayout()
             handler.postDelayed(this, PLACEMENT_REFRESH_MS)
         }
     }
@@ -113,6 +118,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     fun onConfigurationChanged() {
         view?.updateColor()
+        attachedIcon?.updateColor()
         scheduleRelayout()
     }
 
@@ -182,7 +188,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     /** Our own window's insets change the instant the status bar starts hiding/showing. */
     private fun onStatusBarVisibility(visible: Boolean) {
-        Log.d(TAG, "DBG insets visible=$visible")
+        if (isAttached()) return
         if (!visible) hideView() else scheduleRelayout()
     }
 
@@ -193,7 +199,18 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
      */
     private fun onWindowsChanged() {
         val state = readWindows()
-        Log.d(TAG, "DBG windowsChanged bar=${state.bar?.id} covered=${state.covered}")
+        if (isAttached()) {
+            // The status bar drops out of the window list while it's covered or hidden; our
+            // surface goes with it, so only act if SystemUI replaced the window itself.
+            val bar = state.bar ?: return
+            val bounds = Rect().also { bar.getBoundsInScreen(it) }
+            if (bar.id != attachedWindowId || bounds != lastBarBounds) {
+                statusBarWindowId = bar.id
+                lastBarBounds = bounds
+                scheduleRelayout()
+            }
+            return
+        }
         if (state.bar == null || state.covered) {
             hideView()
             statusBarWindowId = state.bar?.id ?: -1
@@ -232,7 +249,10 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     private fun updatePlacement() {
         if (!wfcActive) return
         lastPlacementAt = SystemClock.uptimeMillis()
-        val target = computeTargetBounds()
+        val state = readWindows()
+        // Attached: a hidden/covered status bar takes our surface with it; keep it as is.
+        if (isAttached() && state.bar == null) return
+        val target = computeTargetBounds(state)
         if (target == null) {
             hideView()
             return
@@ -241,10 +261,9 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     }
 
     /** Where our icon goes, or null if it shouldn't be shown right now. */
-    private fun computeTargetBounds(): Rect? {
-        val state = readWindows()
+    private fun computeTargetBounds(state: WindowsState): Rect? {
         val barWindow = state.bar ?: return null
-        if (state.covered) return null
+        if (state.covered && !canAttach()) return null
         statusBarWindowId = barWindow.id
         val bar = barWindow.root ?: return null
         if (bar.packageName != SYSTEMUI) return null
@@ -285,10 +304,102 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     // ---- Overlay view --------------------------------------------------------------------
 
+    // ---- Attached overlay (Android 14+) --------------------------------------------------
+    //
+    // Attaching our surface to SystemUI's status bar window makes it part of that window's
+    // layer: it slides/hides with the status bar in the same frame, and anything drawn above
+    // the status bar (shade, Control Center, dialogs) covers it with no reaction needed.
+
+    private var attachFailed = false
+    private var viewHost: SurfaceControlViewHost? = null
+    private var attachedSc: SurfaceControl? = null
+    private var attachedWindowId = -1
+    private var attachedSize = 0
+    private var attachedVisible = false
+    private var attachedOffset: Rect? = null
+    private var attachedIcon: IconView? = null
+
+    private fun canAttach() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !attachFailed
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun showAttached(bounds: Rect, barWindowId: Int, barBounds: Rect): Boolean {
+        try {
+            val size = bounds.width()
+            if (attachedSc == null || attachedWindowId != barWindowId || attachedSize != size) {
+                releaseAttached()
+                val display = service.getSystemService(DisplayManager::class.java)
+                    ?.getDisplay(Display.DEFAULT_DISPLAY) ?: return false
+                val host = SurfaceControlViewHost(service, display, Binder())
+                val icon = IconView(service)
+                host.setView(icon, size, size)
+                val sc = host.surfacePackage?.surfaceControl ?: run { host.release(); return false }
+                SurfaceControl.Transaction().setLayer(sc, 1).setVisibility(sc, false).apply()
+                service.attachAccessibilityOverlayToWindow(barWindowId, sc)
+                viewHost = host
+                attachedIcon = icon
+                attachedSc = sc
+                attachedWindowId = barWindowId
+                attachedSize = size
+                attachedVisible = false
+                attachedOffset = null
+            }
+            val sc = attachedSc ?: return false
+            val offset = Rect(bounds).apply { offset(-barBounds.left, -barBounds.top) }
+            if (offset != attachedOffset || !attachedVisible) {
+                SurfaceControl.Transaction()
+                    .setPosition(sc, offset.left.toFloat(), offset.top.toFloat())
+                    .setVisibility(sc, true)
+                    .apply()
+                attachedOffset = offset
+                attachedVisible = true
+            }
+            lastBounds = Rect(bounds)
+            return true
+        } catch (e: Exception) {
+            Log.w(TAG, "attachAccessibilityOverlayToWindow failed; using a floating overlay", e)
+            attachFailed = true
+            releaseAttached()
+            return false
+        }
+    }
+
+    private fun hideAttached() {
+        val sc = attachedSc ?: return
+        if (!attachedVisible) return
+        try { SurfaceControl.Transaction().setVisibility(sc, false).apply() } catch (_: Exception) {}
+        attachedVisible = false
+    }
+
+    private fun releaseAttached() {
+        attachedSc?.let { sc ->
+            try { SurfaceControl.Transaction().reparent(sc, null).apply() } catch (_: Exception) {}
+            try { sc.release() } catch (_: Exception) {}
+        }
+        try { viewHost?.release() } catch (_: Exception) {}
+        viewHost = null
+        attachedIcon = null
+        attachedSc = null
+        attachedWindowId = -1
+        attachedVisible = false
+        attachedOffset = null
+    }
+
+    // ---- Floating overlay (fallback) -----------------------------------------------------
+
     private fun showAt(bounds: Rect) {
+        if (canAttach()) {
+            val state = readWindows()
+            val bar = state.bar
+            if (bar != null) {
+                val barBounds = Rect().also { bar.getBoundsInScreen(it) }
+                if (showAttached(bounds, bar.id, barBounds)) {
+                    removeFloating()
+                    return
+                }
+            }
+        }
         val existing = view
         if (existing != null && bounds == lastBounds && existing.visibility == View.VISIBLE) return
-        Log.d(TAG, "DBG show $bounds")
         val lp = buildParams(bounds)
         try {
             if (existing == null) {
@@ -318,16 +429,25 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     }
 
     private fun hideView() {
-        if (view?.visibility == View.VISIBLE) Log.d(TAG, "DBG hide")
+        hideAttached()
         view?.visibility = View.GONE
+    }
+
+    private fun removeFloating() {
+        view?.let { try { wm?.removeViewImmediate(it) } catch (_: Exception) {} }
+        view = null
     }
 
     private fun removeView() {
         handler.removeCallbacks(relayout)
-        view?.let { try { wm?.removeViewImmediate(it) } catch (_: Exception) {} }
-        view = null
+        handler.removeCallbacks(settle)
+        removeFloating()
+        releaseAttached()
         lastBounds = null
     }
+
+    /** Attached to the status bar window: z-order and status bar animations hide us for free. */
+    private fun isAttached() = attachedSc != null
 
     private fun buildParams(b: Rect) = WindowManager.LayoutParams(
         b.width(),
