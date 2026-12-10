@@ -80,6 +80,19 @@ private const val ONBOARDING_PAGE = "ONBOARDING_PAGE"
 
 private const val EDGE_SWIPE_BACK_ENABLED = "EDGE_SWIPE_BACK_ENABLED"
 
+// App Blocker (banlist, quiet-hours schedule, shared daily time limit, emergency snooze)
+private const val APP_BLOCKER_ENABLED = "APP_BLOCKER_ENABLED"
+private const val APP_BLOCKER_PACKAGES = "APP_BLOCKER_PACKAGES"
+private const val APP_BLOCKER_SCHEDULE_ENABLED = "APP_BLOCKER_SCHEDULE_ENABLED"
+private const val APP_BLOCKER_SCHEDULE_START_MINUTE = "APP_BLOCKER_SCHEDULE_START_MINUTE"
+private const val APP_BLOCKER_SCHEDULE_END_MINUTE = "APP_BLOCKER_SCHEDULE_END_MINUTE"
+private const val APP_BLOCKER_DAILY_LIMIT_ENABLED = "APP_BLOCKER_DAILY_LIMIT_ENABLED"
+private const val APP_BLOCKER_DAILY_LIMIT_MINUTES = "APP_BLOCKER_DAILY_LIMIT_MINUTES"
+private const val APP_BLOCKER_SNOOZE_DURATION_MINUTES = "APP_BLOCKER_SNOOZE_DURATION_MINUTES"
+private const val APP_BLOCKER_USAGE_DATE = "APP_BLOCKER_USAGE_DATE"
+private const val APP_BLOCKER_USAGE_SECONDS = "APP_BLOCKER_USAGE_SECONDS"
+private const val APP_BLOCKER_SNOOZE_UNTIL_MS = "APP_BLOCKER_SNOOZE_UNTIL_MS"
+
 private const val BACKGROUND_COLOR = "BACKGROUND_COLOR"
 private const val BACKGROUND_OPACITY = "BACKGROUND_OPACITY"
 private const val TEXT_COLOR = "TEXT_COLOR"
@@ -742,6 +755,50 @@ class Prefs(val context: Context) {
             prefs.edit { putBoolean(EDGE_SWIPE_BACK_ENABLED, value) }
             try { _edgeSwipeBackEnabledFlow.value = value } catch (e: Exception) { Log.w("Prefs", "edgeSwipeBackEnabledFlow update failed", e) }
         }
+
+    var appBlockerEnabled: Boolean
+        get() = prefs.getBoolean(APP_BLOCKER_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(APP_BLOCKER_ENABLED, value) }
+
+    var appBlockerPackages: Set<String>
+        get() = prefs.getStringSet(APP_BLOCKER_PACKAGES, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(APP_BLOCKER_PACKAGES, value.toSet()) }
+
+    var appBlockerScheduleEnabled: Boolean
+        get() = prefs.getBoolean(APP_BLOCKER_SCHEDULE_ENABLED, true)
+        set(value) = prefs.edit { putBoolean(APP_BLOCKER_SCHEDULE_ENABLED, value) }
+
+    var appBlockerScheduleStartMinute: Int
+        get() = prefs.getInt(APP_BLOCKER_SCHEDULE_START_MINUTE, 21 * 60)
+        set(value) = prefs.edit { putInt(APP_BLOCKER_SCHEDULE_START_MINUTE, value.coerceIn(0, 24 * 60 - 1)) }
+
+    var appBlockerScheduleEndMinute: Int
+        get() = prefs.getInt(APP_BLOCKER_SCHEDULE_END_MINUTE, 9 * 60)
+        set(value) = prefs.edit { putInt(APP_BLOCKER_SCHEDULE_END_MINUTE, value.coerceIn(0, 24 * 60 - 1)) }
+
+    var appBlockerDailyLimitEnabled: Boolean
+        get() = prefs.getBoolean(APP_BLOCKER_DAILY_LIMIT_ENABLED, true)
+        set(value) = prefs.edit { putBoolean(APP_BLOCKER_DAILY_LIMIT_ENABLED, value) }
+
+    var appBlockerDailyLimitMinutes: Int
+        get() = prefs.getInt(APP_BLOCKER_DAILY_LIMIT_MINUTES, 30)
+        set(value) = prefs.edit { putInt(APP_BLOCKER_DAILY_LIMIT_MINUTES, value.coerceIn(1, 360)) }
+
+    var appBlockerSnoozeDurationMinutes: Int
+        get() = prefs.getInt(APP_BLOCKER_SNOOZE_DURATION_MINUTES, 10)
+        set(value) = prefs.edit { putInt(APP_BLOCKER_SNOOZE_DURATION_MINUTES, value.coerceIn(1, 60)) }
+
+    var appBlockerUsageDate: String
+        get() = prefs.getString(APP_BLOCKER_USAGE_DATE, "") ?: ""
+        set(value) = prefs.edit { putString(APP_BLOCKER_USAGE_DATE, value) }
+
+    var appBlockerUsageSeconds: Long
+        get() = prefs.getLong(APP_BLOCKER_USAGE_SECONDS, 0L)
+        set(value) = prefs.edit { putLong(APP_BLOCKER_USAGE_SECONDS, value.coerceAtLeast(0L)) }
+
+    var appBlockerSnoozeUntilMs: Long
+        get() = prefs.getLong(APP_BLOCKER_SNOOZE_UNTIL_MS, 0L)
+        set(value) = prefs.edit { putLong(APP_BLOCKER_SNOOZE_UNTIL_MS, value.coerceAtLeast(0L)) }
 
     var enableBottomNav: Boolean
         get() = prefs.getBoolean(ENABLE_BOTTOM_NAV, true)

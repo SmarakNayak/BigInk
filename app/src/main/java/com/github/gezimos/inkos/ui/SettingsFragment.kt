@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.InvertColors
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
@@ -157,8 +158,15 @@ import com.github.gezimos.inkos.ui.dialogs.ComposeBottomSheetHost
 import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
 import com.github.gezimos.inkos.ui.dialogs.SearchFoldersSheet
 import com.github.gezimos.inkos.services.ActionService
+import com.github.gezimos.inkos.helper.AppBlockerPolicy
+import com.github.gezimos.inkos.helper.AppBlockerStore
+import com.github.gezimos.inkos.ui.dialogs.SnoozePledgeSheet
+import com.github.gezimos.inkos.ui.dialogs.TimeOfDayPickerSheet
 import com.github.gezimos.common.openAccessibilitySettings
+import com.github.gezimos.common.showShortToast
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -177,6 +185,7 @@ sealed interface SettingsRoute {
     data object Gestures : SettingsRoute
     data object Fonts : SettingsRoute
     data object Notifications : SettingsRoute
+    data object AppBlocker : SettingsRoute
     data object Advanced : SettingsRoute
     data object Support : SettingsRoute
     data object Extras : SettingsRoute
@@ -189,6 +198,7 @@ sealed interface SettingsRoute {
         Gestures -> context.getString(R.string.gestures_settings_title)
         Fonts -> context.getString(R.string.fonts_settings_title)
         Notifications -> context.getString(R.string.notification_section)
+        AppBlocker -> context.getString(R.string.app_blocker_title)
         Advanced -> context.getString(R.string.advanced_settings_title)
         Support -> context.getString(R.string.settings_support_title)
         Extras -> context.getString(R.string.settings_extras_title)
@@ -379,6 +389,7 @@ class SettingsFragment : Fragment() {
         arguments?.getString("initialRoute")?.let { routeName ->
             val route = when (routeName) {
                 "Notifications" -> SettingsRoute.Notifications
+                "AppBlocker" -> SettingsRoute.AppBlocker
                 "LookFeel" -> SettingsRoute.LookFeel
                 "Drawer" -> SettingsRoute.Drawer
                 "Gestures" -> SettingsRoute.Gestures
@@ -694,6 +705,7 @@ class SettingsFragment : Fragment() {
             SettingsRoute.Gestures -> GesturesContent(fontSize)
             SettingsRoute.Fonts -> FontsContent(fontSize)
             SettingsRoute.Notifications -> NotificationsContent(fontSize)
+            SettingsRoute.AppBlocker -> AppBlockerContent(fontSize)
             SettingsRoute.Advanced -> AdvancedContent(fontSize)
             SettingsRoute.Support -> SupportContent(fontSize)
             SettingsRoute.Extras -> ExtrasContent(fontSize)
@@ -776,6 +788,19 @@ class SettingsFragment : Fragment() {
                 description = stringResource(R.string.desc_notifications_settings),
                 titleFontSize = titleFontSize,
                 onClick = { navigateTo(SettingsRoute.Notifications) },
+            )
+            val appBlockerSummary = remember(currentRoute) {
+                val ctx = requireContext()
+                AppBlockerStore.formatSummary(ctx, AppBlockerStore.readConfig(ctx))
+            }
+            SettingsHomeItem(
+                title = stringResource(R.string.app_blocker_title),
+                imageVector = Icons.Rounded.Block,
+                description = stringResource(R.string.desc_app_blocker),
+                value = appBlockerSummary,
+                valueFontSize = if (titleFontSize.isSpecified) (titleFontSize.value * 0.85f).sp else TextUnit.Unspecified,
+                titleFontSize = titleFontSize,
+                onClick = { navigateTo(SettingsRoute.AppBlocker) },
             )
             // ---- Language（直接放在首页，点开选择器）----
             val languageOptions = listOf(
@@ -2994,6 +3019,354 @@ class SettingsFragment : Fragment() {
                 defaultState = uiState.hideUndeletableSystemNotifications,
                 onCheckedChange = { viewModel.setHideUndeletableSystemNotifications(it) },
                 enabled = pushNotificationsEnabled)
+    }
+
+    // ==================================================================
+    // APP BLOCKER
+    // ==================================================================
+
+    @Composable
+    private fun AppBlockerContent(fontSize: TextUnit) {
+        val context = requireContext()
+        val titleFontSize = if (fontSize.isSpecified) (fontSize.value * 1.5).sp else fontSize
+        val is24h = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
+
+        var refreshTick by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(5_000L)
+                refreshTick++
+            }
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val config = remember(refreshTick) { AppBlockerStore.readConfig(context, nowMs) }
+        val isLocked = remember(config, refreshTick) { AppBlockerPolicy.isEditingLocked(config, nowMs) }
+        val isSnoozed = config.snoozeUntilMs > nowMs
+        val statusSummary = remember(config, refreshTick) { AppBlockerStore.formatSummary(context, config, nowMs) }
+        val a11yRunning = ActionService.instance() != null
+
+        fun notifyBlockerChanged() {
+            ActionService.instance()?.refreshAppBlocker()
+            refreshTick++
+        }
+
+        // Live status summary header
+        val usedStr = AppBlockerPolicy.formatSecondsCompact(config.usedSecondsToday)
+        val limitStr = AppBlockerPolicy.formatMinutesCompact(config.dailyLimitMinutes)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .border(1.dp, SettingsTheme.typography.title.color, androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                .padding(14.dp)
+        ) {
+            Text(
+                text = statusSummary,
+                style = SettingsTheme.typography.title.copy(fontSize = titleFontSize),
+                color = SettingsTheme.typography.title.color
+            )
+            if (config.enabled && config.dailyLimitEnabled) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.app_blocker_used_today_fmt, usedStr, limitStr),
+                    style = SettingsTheme.typography.item,
+                    color = SettingsTheme.typography.title.color.copy(alpha = 0.8f)
+                )
+            }
+            if (isLocked) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.app_blocker_locked_hint),
+                    style = SettingsTheme.typography.item.copy(fontSize = 13.sp),
+                    color = SettingsTheme.typography.title.color.copy(alpha = 0.75f)
+                )
+            }
+        }
+
+        if (config.enabled && !a11yRunning) {
+            SettingsSelect(
+                title = stringResource(R.string.accessibility_service_name),
+                option = stringResource(R.string.disabled),
+                fontSize = titleFontSize,
+                description = stringResource(R.string.app_blocker_accessibility_required),
+                onClick = { context.openAccessibilitySettings() }
+            )
+        }
+
+        SettingsSwitch(
+            text = stringResource(R.string.app_blocker_enable),
+            fontSize = titleFontSize,
+            description = stringResource(R.string.desc_app_blocker_enable),
+            defaultState = config.enabled,
+            enabled = !isLocked || !config.enabled,
+            onCheckedChange = { wantEnabled ->
+                if (!wantEnabled && isLocked) {
+                    context.showShortToast(getString(R.string.app_blocker_locked_toast))
+                } else {
+                    prefs.appBlockerEnabled = wantEnabled
+                    notifyBlockerChanged()
+                    if (wantEnabled && ActionService.instance() == null) {
+                        context.showShortToast(getString(R.string.app_blocker_accessibility_required))
+                        context.openAccessibilitySettings()
+                    }
+                }
+            }
+        )
+
+        SettingsSelect(
+            title = stringResource(R.string.app_blocker_banlist),
+            option = stringResource(R.string.app_blocker_banlist_count_fmt, config.bannedPackages.size),
+            fontSize = titleFontSize,
+            description = stringResource(R.string.desc_app_blocker_banlist),
+            onClick = {
+                showBanlistPickerDialog(
+                    initialSelected = config.bannedPackages,
+                    allowRemoval = !isLocked,
+                ) { updated ->
+                    prefs.appBlockerPackages = updated
+                    notifyBlockerChanged()
+                }
+            }
+        )
+
+        SettingsTitle(text = stringResource(R.string.app_blocker_section_schedule), fontSize = titleFontSize)
+
+        SettingsSwitch(
+            text = stringResource(R.string.app_blocker_schedule_enable),
+            fontSize = titleFontSize,
+            description = stringResource(R.string.desc_app_blocker_schedule),
+            defaultState = config.scheduleEnabled,
+            enabled = !isLocked,
+            onCheckedChange = { enabled ->
+                if (isLocked) {
+                    context.showShortToast(getString(R.string.app_blocker_locked_toast))
+                } else {
+                    prefs.appBlockerScheduleEnabled = enabled
+                    notifyBlockerChanged()
+                }
+            }
+        )
+
+        if (config.scheduleEnabled) {
+            SettingsSelect(
+                title = stringResource(R.string.app_blocker_schedule_start),
+                option = AppBlockerPolicy.formatTimeOfDay(config.scheduleStartMinute, is24h),
+                fontSize = titleFontSize,
+                enabled = !isLocked,
+                fontColor = if (!isLocked) SettingsTheme.typography.title.color else SettingsTheme.typography.title.color.copy(alpha = 0.4f),
+                onClick = {
+                    if (isLocked) {
+                        context.showShortToast(getString(R.string.app_blocker_locked_toast))
+                    } else {
+                        dialogBuilder.showSheet {
+                            TimeOfDayPickerSheet(
+                                title = getString(R.string.app_blocker_schedule_start),
+                                initialMinuteOfDay = config.scheduleStartMinute,
+                                onConfirm = { min ->
+                                    prefs.appBlockerScheduleStartMinute = min
+                                    notifyBlockerChanged()
+                                },
+                                onDismiss = { dialogBuilder.dismissAll() }
+                            )
+                        }
+                    }
+                }
+            )
+
+            SettingsSelect(
+                title = stringResource(R.string.app_blocker_schedule_end),
+                option = AppBlockerPolicy.formatTimeOfDay(config.scheduleEndMinute, is24h),
+                fontSize = titleFontSize,
+                enabled = !isLocked,
+                fontColor = if (!isLocked) SettingsTheme.typography.title.color else SettingsTheme.typography.title.color.copy(alpha = 0.4f),
+                onClick = {
+                    if (isLocked) {
+                        context.showShortToast(getString(R.string.app_blocker_locked_toast))
+                    } else {
+                        dialogBuilder.showSheet {
+                            TimeOfDayPickerSheet(
+                                title = getString(R.string.app_blocker_schedule_end),
+                                initialMinuteOfDay = config.scheduleEndMinute,
+                                onConfirm = { min ->
+                                    prefs.appBlockerScheduleEndMinute = min
+                                    notifyBlockerChanged()
+                                },
+                                onDismiss = { dialogBuilder.dismissAll() }
+                            )
+                        }
+                    }
+                }
+            )
+        }
+
+        SettingsTitle(text = stringResource(R.string.app_blocker_section_daily_limit), fontSize = titleFontSize)
+
+        SettingsSwitch(
+            text = stringResource(R.string.app_blocker_daily_limit_enable),
+            fontSize = titleFontSize,
+            description = stringResource(R.string.desc_app_blocker_daily_limit),
+            defaultState = config.dailyLimitEnabled,
+            enabled = !isLocked,
+            onCheckedChange = { enabled ->
+                if (isLocked) {
+                    context.showShortToast(getString(R.string.app_blocker_locked_toast))
+                } else {
+                    prefs.appBlockerDailyLimitEnabled = enabled
+                    notifyBlockerChanged()
+                }
+            }
+        )
+
+        if (config.dailyLimitEnabled) {
+            SettingsSelect(
+                title = stringResource(R.string.app_blocker_daily_limit_duration),
+                option = AppBlockerPolicy.formatMinutesCompact(config.dailyLimitMinutes),
+                fontSize = titleFontSize,
+                description = stringResource(R.string.app_blocker_used_today_fmt, usedStr, limitStr),
+                enabled = !isLocked,
+                fontColor = if (!isLocked) SettingsTheme.typography.title.color else SettingsTheme.typography.title.color.copy(alpha = 0.4f),
+                onClick = {
+                    if (isLocked) {
+                        context.showShortToast(getString(R.string.app_blocker_locked_toast))
+                    } else {
+                        dialogBuilder.showSliderDialog(
+                            context = context,
+                            title = getString(R.string.app_blocker_daily_limit_duration),
+                            minValue = 5,
+                            maxValue = 240,
+                            currentValue = config.dailyLimitMinutes.coerceIn(5, 240),
+                            step = 5,
+                            valueFormatter = { AppBlockerPolicy.formatMinutesCompact(it) },
+                            onValueSelected = { mins ->
+                                prefs.appBlockerDailyLimitMinutes = mins
+                                notifyBlockerChanged()
+                            }
+                        )
+                    }
+                }
+            )
+        }
+
+        SettingsTitle(text = stringResource(R.string.app_blocker_section_snooze), fontSize = titleFontSize)
+
+        SettingsSelect(
+            title = stringResource(R.string.app_blocker_snooze_duration),
+            option = AppBlockerPolicy.formatMinutesCompact(config.snoozeDurationMinutes),
+            fontSize = titleFontSize,
+            description = stringResource(R.string.desc_app_blocker_snooze_duration),
+            enabled = !isLocked,
+            fontColor = if (!isLocked) SettingsTheme.typography.title.color else SettingsTheme.typography.title.color.copy(alpha = 0.4f),
+            onClick = {
+                if (isLocked) {
+                    context.showShortToast(getString(R.string.app_blocker_locked_toast))
+                } else {
+                    dialogBuilder.showSliderDialog(
+                        context = context,
+                        title = getString(R.string.app_blocker_snooze_duration),
+                        minValue = 5,
+                        maxValue = 30,
+                        currentValue = config.snoozeDurationMinutes.coerceIn(5, 30),
+                        step = 5,
+                        valueFormatter = { AppBlockerPolicy.formatMinutesCompact(it) },
+                        onValueSelected = { mins ->
+                            prefs.appBlockerSnoozeDurationMinutes = mins
+                            notifyBlockerChanged()
+                        }
+                    )
+                }
+            }
+        )
+
+        if (isSnoozed) {
+            SettingsSelect(
+                title = stringResource(R.string.app_blocker_cancel_snooze),
+                option = statusSummary,
+                fontSize = titleFontSize,
+                description = stringResource(R.string.desc_app_blocker_cancel_snooze),
+                onClick = {
+                    AppBlockerStore.cancelSnooze(context)
+                    notifyBlockerChanged()
+                }
+            )
+        } else if (config.enabled) {
+            SettingsSelect(
+                title = stringResource(R.string.app_blocker_emergency_snooze),
+                option = AppBlockerPolicy.formatMinutesCompact(config.snoozeDurationMinutes),
+                fontSize = titleFontSize,
+                description = stringResource(R.string.desc_app_blocker_emergency_snooze),
+                fontColor = SettingsTheme.typography.title.color.copy(alpha = 0.7f),
+                onClick = {
+                    dialogBuilder.showSheet {
+                        SnoozePledgeSheet(
+                            snoozeMinutes = config.snoozeDurationMinutes,
+                            onSnoozeConfirmed = {
+                                AppBlockerStore.activateSnooze(context)
+                                notifyBlockerChanged()
+                            },
+                            onDismiss = { dialogBuilder.dismissAll() }
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun showBanlistPickerDialog(
+        initialSelected: Set<String>,
+        allowRemoval: Boolean,
+        onConfirm: (Set<String>) -> Unit,
+    ) {
+        val selfPkg = requireContext().packageName
+        val appListFlow = viewModel.getAppList(includeHiddenApps = true)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val appListItems = appListFlow.first { it.isNotEmpty() }
+            val filteredApps = appListItems
+                .filter {
+                    val pkg = it.activityPackage
+                    pkg.isNotBlank() &&
+                        pkg != selfPkg &&
+                        pkg != "com.android.systemui" &&
+                        !IconUtility.isSyntheticPackage(pkg) &&
+                        !(it.isShortcut && it.shortcutId != null && IconUtility.isInkOSInternalShortcut(it.shortcutId))
+                }
+                .distinctBy { it.activityPackage }
+
+            val allApps = filteredApps.map {
+                AppInfo(
+                    label = it.customLabel.takeIf { l -> l.isNotEmpty() } ?: it.activityLabel,
+                    packageName = it.activityPackage,
+                    user = it.user.toString()
+                )
+            }
+            val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+            val sortedApps = allApps.sortedWith(
+                compareByDescending<AppInfo> { initialSelected.contains(it.packageName) }
+                    .then(compareBy(collator) { it.label })
+            )
+            val appLabels = sortedApps.map { it.label }
+            val appPackages = sortedApps.map { it.packageName }
+            val checkedItems = appPackages.map { pkg -> initialSelected.contains(pkg) }.toBooleanArray()
+
+            dialogBuilder.showMultiChoiceDialog(
+                context = requireContext(),
+                title = getString(R.string.app_blocker_banlist),
+                items = appLabels.toTypedArray(),
+                initialChecked = checkedItems,
+                maxHeightRatio = 0.60f,
+                iconPackages = appPackages.toTypedArray(),
+                showSelectAll = false,
+                onConfirm = { selectedIndices ->
+                    val chosen = selectedIndices.map { appPackages[it] }.toSet()
+                    if (!allowRemoval && !chosen.containsAll(initialSelected)) {
+                        requireContext().showShortToast(getString(R.string.app_blocker_add_only_toast))
+                        onConfirm(chosen + initialSelected)
+                    } else {
+                        onConfirm(chosen)
+                    }
+                }
+            )
+        }
     }
 
     private fun showAppAllowlistDialog(title: String, initialSelected: Set<String>, onConfirm: (Set<String>) -> Unit) {

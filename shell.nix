@@ -25,9 +25,11 @@ pkgs.mkShell {
   JAVA_HOME = "${pkgs.jdk17}";
   ANDROID_HOME = sdkRoot;
   ANDROID_SDK_ROOT = sdkRoot;
+  ANDROID_USER_HOME = toString ../.android;
   AAPT2_OVERRIDE = aapt2Bin;
 
   shellHook = ''
+    mkdir -p "$ANDROID_USER_HOME"
     export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=${aapt2Bin} ''${GRADLE_OPTS:-}"
   '';
 }

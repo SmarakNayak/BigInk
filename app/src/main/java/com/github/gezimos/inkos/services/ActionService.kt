@@ -36,6 +36,8 @@ class ActionService : AccessibilityService() {
     private var rightEdgeView: View? = null
     private var lastBackTimeMs: Long = 0L
     @Volatile private var isConnected: Boolean = false
+    private var wfcIndicator: WfcStatusIndicator? = null
+    private var appBlocker: AppBlockerController? = null
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(AppLocale.wrapContext(base))
@@ -46,11 +48,16 @@ class ActionService : AccessibilityService() {
         instance = WeakReference(this)
         windowManager = getSystemService(WindowManager::class.java)
         refreshEdgeOverlay()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            wfcIndicator = WfcStatusIndicator(this).also { it.start() }
+        }
+        appBlocker = AppBlockerController(this).also { it.start() }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!isConnected) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wfcIndicator?.onConfigurationChanged()
         val wm = windowManager ?: return
         val left = leftEdgeView
         val right = rightEdgeView
@@ -68,6 +75,8 @@ class ActionService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         isConnected = false
         removeEdgeOverlays()
+        stopWfcIndicator()
+        stopAppBlocker()
         instance = WeakReference(null)
         return super.onUnbind(intent)
     }
@@ -75,6 +84,8 @@ class ActionService : AccessibilityService() {
     override fun onDestroy() {
         isConnected = false
         removeEdgeOverlays()
+        stopWfcIndicator()
+        stopAppBlocker()
         super.onDestroy()
     }
 
@@ -462,7 +473,35 @@ class ActionService : AccessibilityService() {
         return performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    private fun stopWfcIndicator() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wfcIndicator?.stop()
+        wfcIndicator = null
+    }
+
+    private fun stopAppBlocker() {
+        appBlocker?.stop()
+        appBlocker = null
+    }
+
+    fun refreshAppBlocker() {
+        if (!isConnected) return
+        mainHandler.post { appBlocker?.refreshNow() }
+    }
+
+    fun liveAppBlockerSessionSeconds(): Long = appBlocker?.liveUnflushedSeconds() ?: 0L
+
+    fun showAppBlockedOverlay(
+        packageName: String,
+        reason: com.github.gezimos.inkos.helper.AppBlockerPolicy.BlockReason
+    ) {
+        appBlocker?.showBlockedForLaunch(packageName, reason)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wfcIndicator?.onAccessibilityEvent(event)
+        appBlocker?.onAccessibilityEvent(event)
+    }
     override fun onInterrupt() {}
 
     companion object {

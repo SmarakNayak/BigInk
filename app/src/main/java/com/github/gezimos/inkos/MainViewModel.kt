@@ -1918,6 +1918,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun launchUnlockedApp(appListItem: AppListItem) {
         val packageName = appListItem.activityPackage
+
+        // Pre-launch App Blocker check so blocked apps never flash open from the launcher.
+        val blockDecision = com.github.gezimos.inkos.helper.AppBlockerStore.evaluateNow(appContext, packageName)
+        if (blockDecision is com.github.gezimos.inkos.helper.AppBlockerPolicy.Decision.Blocked) {
+            val svc = com.github.gezimos.inkos.services.ActionService.instance()
+            if (svc != null) {
+                svc.showAppBlockedOverlay(packageName, blockDecision.reason)
+            } else {
+                val msg = com.github.gezimos.inkos.helper.AppBlockerStore.formatBlockReason(appContext, blockDecision.reason)
+                appContext.showShortToast(msg)
+            }
+            return
+        }
+
         val userHandle = appListItem.user
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         
