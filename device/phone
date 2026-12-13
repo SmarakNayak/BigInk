@@ -1,0 +1,439 @@
+#!/usr/bin/env nix-shell
+#!nix-shell -i python3 -p python3 android-tools
+"""Declarative setup for the Bigme HiBreak Pro over adb.
+
+    device/phone [check]      report where the phone differs from hibreak.toml (default)
+    device/phone apply        fix the differences
+    device/phone apply --no-ui   skip rules that have to tap through the phone's UI
+
+Every rule reads the phone's current state first and only changes what differs, so it is safe to
+run repeatedly (after a reset, an OTA, or an app update that undid something).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import tomllib
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+HERE = Path(__file__).resolve().parent
+
+
+# ---- adb -----------------------------------------------------------------------------------
+
+class Adb:
+    def __init__(self, serial: Optional[str]):
+        self.base = ["adb"] + (["-s", serial] if serial else [])
+
+    def sh(self, cmd: str) -> str:
+        r = subprocess.run(self.base + ["shell", cmd], capture_output=True, text=True)
+        return r.stdout
+
+    def run(self, cmd: str) -> None:
+        r = subprocess.run(self.base + ["shell", cmd], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"`{cmd}` failed: {(r.stderr or r.stdout).strip()}")
+
+    def connected(self) -> bool:
+        r = subprocess.run(self.base + ["get-state"], capture_output=True, text=True)
+        return r.stdout.strip() == "device"
+
+    def installed(self, pkg: str) -> bool:
+        return self.sh(f"pm path {pkg}").startswith("package:")
+
+    def version(self, pkg: str) -> Optional[str]:
+        m = re.search(r"versionName=(\S+)", self.sh(f"dumpsys package {pkg}"))
+        return m.group(1) if m else None
+
+    def unlocked(self) -> bool:
+        power = self.sh("dumpsys power")
+        win = self.sh("dumpsys window")
+        return "mWakefulness=Awake" in power and "mDreamingLockscreen=true" not in win
+
+
+# ---- rules ---------------------------------------------------------------------------------
+
+@dataclass
+class Rule:
+    name: str
+    # Returns (ok, detail). ok=None means "can't tell" (e.g. app not installed).
+    check: Callable[[], tuple[Optional[bool], str]]
+    apply: Optional[Callable[[], None]] = None
+    ui: bool = False          # needs the phone unlocked; taps through its UI
+    manual: bool = False      # apply only opens a screen for the user
+
+
+def background_rules(adb: Adb, packages: list[str]) -> list[Rule]:
+    rules = []
+    for pkg in packages:
+        def check(pkg=pkg):
+            if not adb.installed(pkg):
+                return None, "not installed"
+            restricted = "RUN_ANY_IN_BACKGROUND: ignore" in adb.sh(f"appops get {pkg} RUN_ANY_IN_BACKGROUND")
+            exempt = any(
+                pkg in [f.strip() for f in line.split(",")]
+                for line in adb.sh("dumpsys deviceidle whitelist").splitlines()
+            )
+            problems = (["background restricted"] if restricted else []) + ([] if exempt else ["battery optimised"])
+            return not problems, ", ".join(problems) or "unrestricted"
+
+        def apply(pkg=pkg):
+            adb.run(f"appops set {pkg} RUN_ANY_IN_BACKGROUND allow")
+            adb.run(f"appops set {pkg} RUN_IN_BACKGROUND allow")
+            adb.run(f"cmd deviceidle whitelist +{pkg}")
+
+        rules.append(Rule(f"background: {pkg}", check, apply))
+    return rules
+
+
+def launcher_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    pkg = cfg["package"]
+    rules = []
+    if cfg.get("home"):
+        def check_home():
+            holders = adb.sh("cmd role get-role-holders android.app.role.HOME").split()
+            return pkg in holders, ", ".join(holders) or "none"
+        rules.append(Rule(f"home app: {pkg}", check_home,
+                          lambda: adb.run(f"cmd role add-role-holder android.app.role.HOME {pkg}")))
+
+    wanted_a11y = cfg.get("accessibility_services", [])
+    if wanted_a11y:
+        def current_a11y() -> list[str]:
+            v = adb.sh("settings get secure enabled_accessibility_services").strip()
+            return [] if v in ("", "null") else v.split(":")
+
+        def check_a11y():
+            missing = [s for s in wanted_a11y if s not in current_a11y()]
+            return not missing, ("missing " + ", ".join(missing)) if missing else "enabled"
+
+        def apply_a11y():
+            cur = current_a11y()
+            new = cur + [s for s in wanted_a11y if s not in cur]
+            adb.run("settings put secure enabled_accessibility_services " + shlex.quote(":".join(new)))
+            adb.run("settings put secure accessibility_enabled 1")
+
+        rules.append(Rule("accessibility services", check_a11y, apply_a11y))
+
+    for comp in cfg.get("notification_listeners", []):
+        def check_nl(comp=comp):
+            v = adb.sh("settings get secure enabled_notification_listeners")
+            ok = comp in v.strip().split(":")
+            return ok, "allowed" if ok else "not allowed"
+        rules.append(Rule(f"notification access: {comp.split('/')[-1]}", check_nl,
+                          lambda comp=comp: adb.run(f"cmd notification allow_listener {comp}")))
+    return rules
+
+
+def permission_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    rules = []
+    for pkg, perms in cfg.items():
+        for perm in perms:
+            def check(pkg=pkg, perm=perm):
+                if not adb.installed(pkg):
+                    return None, "not installed"
+                ok = f"{perm}: granted=true" in adb.sh(f"dumpsys package {pkg}")
+                return ok, "granted" if ok else "not granted"
+            rules.append(Rule(f"permission: {pkg} {perm.split('.')[-1]}", check,
+                              lambda pkg=pkg, perm=perm: adb.run(f"pm grant {pkg} {perm}")))
+    return rules
+
+
+def appops_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    rules = []
+    for pkg, ops in cfg.items():
+        for op, mode in ops.items():
+            def check(pkg=pkg, op=op, mode=mode):
+                if not adb.installed(pkg):
+                    return None, "not installed"
+                out = adb.sh(f"appops get {pkg} {op}")
+                m = re.search(rf"^{op}: (\w+)", out, re.M) or re.search(r"Default mode: (\w+)", out)
+                cur = m.group(1) if m else "unknown"
+                return cur == mode, cur
+            rules.append(Rule(f"appop: {pkg} {op}={mode}", check,
+                              lambda pkg=pkg, op=op, mode=mode: adb.run(f"appops set {pkg} {op} {mode}")))
+    return rules
+
+
+def settings_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    rules = []
+    for ns, kv in cfg.items():
+        for key, want in kv.items():
+            want = str(want)
+
+            def check(ns=ns, key=key, want=want):
+                cur = adb.sh(f"settings get {ns} {key}").strip()
+                return cur == want, cur
+
+            rules.append(Rule(f"setting: {ns} {key}={want}", check,
+                              lambda ns=ns, key=key, want=want:
+                              adb.run(f"settings put {ns} {key} {shlex.quote(want)}")))
+    return rules
+
+
+def standby_rule(adb: Adb, cfg: dict) -> Rule:
+    bad = set(cfg.get("bad_versions", []))
+    pkg = "com.xrz.standby"
+
+    def check():
+        v = adb.version(pkg)
+        if v is None:
+            return None, "not installed"
+        return v not in bad, v
+
+    def apply():
+        # Same as tools/fix-bigme-volume.sh: the factory build ships inside xSettings.apk.
+        tmp = "/data/local/tmp/StandbyApp_factory.apk"
+        adb.run(f"unzip -p /system/app/xSettings/xSettings.apk assets/apk/StandbyApp.apk > {tmp} && test -s {tmp}")
+        adb.run(f"pm uninstall {pkg}")
+        try:
+            adb.run(f"pm install -g {tmp}")
+        finally:
+            adb.sh(f"rm -f {tmp}")
+
+    return Rule("volume popup: com.xrz.standby version", check, apply)
+
+
+def wifi_calling_rule(adb: Adb, cfg: dict) -> Rule:
+    def check():
+        reg = adb.sh("dumpsys telephony.registry")
+        states = re.findall(r"transportType=WLAN registrationState=(\w+)", reg)
+        on = "HOME" in states or "ROAMING" in states
+        return on == bool(cfg.get("expect_registered", True)), "registered over Wi-Fi" if on else "not registered"
+
+    def apply():
+        adb.run("am start -a android.settings.WIFI_CALLING_SETTINGS")
+
+    return Rule("wi-fi calling", check, apply, manual=True)
+
+
+# ---- Bigme per-app display policy (UI automation) ------------------------------------------
+
+DPI_MIN, DPI_MAX = 110, 392        # range of Bigme's DPI slider on the HiBreak Pro
+
+
+class Ui:
+    def __init__(self, adb: Adb):
+        self.adb = adb
+
+    def dump(self) -> ET.Element:
+        self.adb.sh("uiautomator dump /sdcard/phone-ui.xml")
+        xml = self.adb.sh("cat /sdcard/phone-ui.xml")
+        return ET.fromstring(xml[xml.find("<"):])
+
+    @staticmethod
+    def find(root: ET.Element, text: str = None, rid: str = None) -> Optional[ET.Element]:
+        for n in root.iter("node"):
+            if text is not None and n.get("text", "").strip().lower() == text.lower():
+                return n
+            if rid is not None and n.get("resource-id") == rid:
+                return n
+        return None
+
+    @staticmethod
+    def bounds(n: ET.Element) -> tuple[int, int, int, int]:
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n.get("bounds")))
+        return x1, y1, x2, y2
+
+    def tap(self, n: ET.Element) -> None:
+        x1, y1, x2, y2 = self.bounds(n)
+        self.adb.run(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+
+    def wait_for(self, text: str = None, rid: str = None, tries: int = 6) -> ET.Element:
+        for _ in range(tries):
+            n = self.find(self.dump(), text=text, rid=rid)
+            if n is not None:
+                return n
+            time.sleep(0.7)
+        raise RuntimeError(f"couldn't find {text or rid!r} on screen")
+
+
+def display_policy(adb: Adb, pkg: str) -> Optional[dict[str, str]]:
+    for line in adb.sh("dumpsys xrz_display_policy_service").splitlines():
+        if f"packageName='{pkg}'" in line:
+            return dict(re.findall(r"(\w+)=(-?[\d.]+)", line))
+    return None
+
+
+def bigme_display_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    rules = []
+    for pkg, want in cfg.items():
+        def check(pkg=pkg, want=want):
+            if not adb.installed(pkg):
+                return None, "not installed"
+            pol = display_policy(adb, pkg)
+            if pol is None:
+                return False, "no Bigme policy for this app"
+            diffs = []
+            if "dpi" in want and int(pol.get("appDpi", -1)) != want["dpi"]:
+                diffs.append(f"dpi {pol.get('appDpi')} (want {want['dpi']})")
+            if "text_enhancement" in want and (pol.get("appBleachTextPlus") == "1") != want["text_enhancement"]:
+                diffs.append(f"text enhancement {'on' if pol.get('appBleachTextPlus') == '1' else 'off'}")
+            return not diffs, ", ".join(diffs) or f"dpi {pol.get('appDpi')}, text enhancement " + \
+                ("on" if pol.get("appBleachTextPlus") == "1" else "off")
+
+        def apply(pkg=pkg, want=want):
+            apply_display_policy(adb, pkg, want)
+
+        rules.append(Rule(f"bigme display: {pkg}", check, apply, ui=True))
+    return rules
+
+
+def apply_display_policy(adb: Adb, pkg: str, want: dict) -> None:
+    ui = Ui(adb)
+    launch = want.get("launch")
+    if launch:
+        adb.run(f"am start -n {launch}")
+    else:
+        adb.run(f"monkey -p {pkg} -c android.intent.category.LAUNCHER 1")
+    time.sleep(2.5)
+
+    # Bigme opens Control Center on a touch on the right half of the status bar.
+    size = re.findall(r"(\d+)x(\d+)", adb.sh("wm size"))[-1]
+    adb.run(f"input tap {int(int(size[0]) * 0.73)} 8")
+    ui.tap(ui.wait_for(text="Eink center"))
+    ui.tap(ui.wait_for(text="App optimization"))
+
+    def policy() -> dict[str, str]:
+        return display_policy(adb, pkg) or {}
+
+    def set_text_enhancement() -> None:
+        if "text_enhancement" not in want:
+            return
+        if (policy().get("appBleachTextPlus") == "1") != want["text_enhancement"]:
+            ui.tap(ui.wait_for(rid="com.android.settings:id/textCb"))
+            time.sleep(1)
+
+    set_text_enhancement()
+
+    if "dpi" in want:
+        target = int(want["dpi"])
+        root = ui.dump()
+        bar = ui.find(root, rid="com.android.settings:id/dpiSeekBar")
+        plus = ui.find(root, rid="com.android.settings:id/iv_add_dpi")
+        minus = ui.find(root, rid="com.android.settings:id/iv_minus_dpi")
+        if bar is None or plus is None or minus is None:
+            raise RuntimeError("DPI controls not found in the App optimization panel")
+        x1, y1, x2, y2 = ui.bounds(bar)
+        y = (y1 + y2) // 2
+
+        def x_for(dpi: int) -> int:
+            frac = (min(max(dpi, DPI_MIN), DPI_MAX) - DPI_MIN) / (DPI_MAX - DPI_MIN)
+            return int(x1 + 40 + frac * (x2 - x1 - 80))
+
+        for _ in range(80):
+            cur = int(policy().get("appDpi", target))
+            if cur == target:
+                break
+            if abs(cur - target) > 12:
+                adb.run(f"input swipe {x_for(cur)} {y} {x_for(target)} {y} 500")
+                time.sleep(1)
+            else:
+                ui.tap(plus if cur < target else minus)
+                time.sleep(0.4)
+        else:
+            raise RuntimeError(f"DPI stuck at {policy().get('appDpi')}")
+
+    # Toggling one setting has been seen to nudge the other; settle both.
+    set_text_enhancement()
+    adb.run("input keyevent BACK")
+    time.sleep(0.5)
+    adb.run("input keyevent HOME")
+
+
+# ---- main ----------------------------------------------------------------------------------
+
+def build_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    rules: list[Rule] = []
+    unrestricted = cfg.get("background", {}).get("unrestricted", [])
+    rules += background_rules(adb, unrestricted)
+    if "launcher" in cfg:
+        rules += launcher_rules(adb, cfg["launcher"])
+    rules += permission_rules(adb, cfg.get("permissions", {}))
+    rules += appops_rules(adb, cfg.get("appops", {}))
+    rules += settings_rules(adb, cfg.get("settings", {}))
+    if "standby" in cfg:
+        rules.append(standby_rule(adb, cfg["standby"]))
+    rules += bigme_display_rules(adb, cfg.get("bigme_display", {}))
+    if "wifi_calling" in cfg:
+        rules.append(wifi_calling_rule(adb, cfg["wifi_calling"]))
+    return rules
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("mode", nargs="?", choices=["check", "apply"], default="check")
+    ap.add_argument("--config", type=Path, default=HERE / "hibreak.toml")
+    ap.add_argument("--no-ui", action="store_true", help="skip rules that tap through the phone's UI")
+    args = ap.parse_args()
+
+    cfg = tomllib.loads(args.config.read_text())
+    adb = Adb(cfg.get("serial") or os.environ.get("ANDROID_SERIAL") or None)
+    if not adb.connected():
+        print("No phone connected (adb get-state). Plug in USB or `adb connect <ip>:<port>`.", file=sys.stderr)
+        return 2
+
+    rules = build_rules(adb, cfg)
+    applying = args.mode == "apply"
+    unlocked = None
+    remaining = 0
+
+    for r in rules:
+        try:
+            ok, detail = r.check()
+        except Exception as e:  # noqa: BLE001 - report and keep going
+            ok, detail = None, f"check failed: {e}"
+
+        if ok:
+            print(f"  ok     {r.name}  ({detail})")
+            continue
+        if ok is None:
+            print(f"  skip   {r.name}  ({detail})")
+            continue
+        if not applying or r.apply is None:
+            print(f"  DIFF   {r.name}  ({detail})")
+            remaining += 1
+            continue
+        if r.ui:
+            if args.no_ui:
+                print(f"  DIFF   {r.name}  ({detail}; skipped, --no-ui)")
+                remaining += 1
+                continue
+            if unlocked is None:
+                unlocked = adb.unlocked()
+            if not unlocked:
+                print(f"  DIFF   {r.name}  ({detail}; unlock the phone and re-run)")
+                remaining += 1
+                continue
+        try:
+            r.apply()
+            if r.manual:
+                print(f"  TODO   {r.name}  ({detail}; opened its settings screen, flip it on the phone)")
+                remaining += 1
+                continue
+            ok2, detail2 = r.check()
+            if ok2:
+                print(f"  fixed  {r.name}  ({detail} -> {detail2})")
+            else:
+                print(f"  FAIL   {r.name}  (still {detail2})")
+                remaining += 1
+        except Exception as e:  # noqa: BLE001
+            print(f"  FAIL   {r.name}  ({e})")
+            remaining += 1
+
+    if remaining:
+        print(f"\n{remaining} difference(s) remain." + ("" if applying else " Run `device/phone apply` to fix."))
+    else:
+        print("\nPhone matches " + args.config.name)
+    return 1 if remaining else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

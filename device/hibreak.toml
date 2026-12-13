@@ -1,0 +1,68 @@
+# Desired state of the Bigme HiBreak Pro, applied with `device/phone apply`.
+# `device/phone check` (the default) only reports differences. Every rule is safe to re-run.
+
+# Leave empty to use $ANDROID_SERIAL or the only connected device.
+serial = ""
+
+# ---- Background running -------------------------------------------------------------------
+# Whitelist: only these apps get unrestricted battery use + exemption from battery optimisation.
+# Every other app keeps Android's normal battery management (Doze, app standby).
+# MediaTek DuraSpeed is turned off below: it force-stopped and re-restricted non-whitelisted apps
+# 5 min after screen off, and its own whitelist can't be saved without root.
+# Empty on purpose: with DuraSpeed off, nothing needs it. Music apps are protected by their
+# playback notification, WHOOP is exempted automatically as the strap's companion app, and
+# messaging apps are woken by Google push. Add an app here only if it misbehaves in sleep
+# (first candidate: com.tailscale.ipn if the VPN drops).
+[background]
+unrestricted = []
+
+# ---- BigInk launcher ----------------------------------------------------------------------
+# Not built or installed here (see README "Build"); only its roles and access are enforced.
+[launcher]
+package = "app.bigink.debug"
+home = true
+accessibility_services = ["app.bigink.debug/com.github.gezimos.inkos.services.ActionService"]
+notification_listeners = ["app.bigink.debug/com.github.gezimos.inkos.services.NotificationService"]
+
+[permissions]
+"app.bigink.debug" = ["android.permission.READ_PHONE_STATE"]
+
+[appops."app.bigink.debug"]
+GET_USAGE_STATS = "allow"
+ACCESS_RESTRICTED_SETTINGS = "allow"
+WRITE_SETTINGS = "allow"
+
+# ---- Plain settings -----------------------------------------------------------------------
+# `settings put <namespace> <key> <value>`. Bigme's default turns on high-contrast text for every
+# app; that also outlines text on the Android Auto car screen. Set to "0" to trade e-ink text
+# crispness for a clean car screen.
+[settings.secure]
+high_text_contrast_enabled = "1"
+
+# MediaTek DuraSpeed (background app killer). Read from `system` at boot and watched in `global`;
+# unset means on. `adb shell dumpsys duraspeed status` prints the live state.
+[settings.system]
+"setting.duraspeed.enabled" = "0"
+
+[settings.global]
+"setting.duraspeed.enabled" = "0"
+
+# ---- Volume popup -------------------------------------------------------------------------
+# com.xrz.standby draws the volume slider. These builds lock its provider so SystemUI can't
+# use it; if one is installed, `apply` restores the factory build from the system partition.
+[standby]
+bad_versions = ["1.15.6"]
+
+# ---- Bigme per-app e-ink settings (Control Center > Eink center > App optimization) ---------
+# No command exists for these, so `apply` taps through the panel (phone must be unlocked).
+# `launch` is any activity of that app; the panel edits whichever app is in front.
+[bigme_display."com.google.android.projection.gearhead"]
+launch = "com.google.android.projection.gearhead/.companion.settings.DefaultSettingsActivity"
+dpi = 300                  # Bigme ships 110, which shrinks the Android Auto car screen
+text_enhancement = false   # thick black text on the car screen
+
+# ---- Wi-Fi calling (check only) -----------------------------------------------------------
+# The toggle lives in the phone's SIM database, which adb can't write. `apply` opens the
+# Wi-Fi calling screen if it's not registered so you can flip it.
+[wifi_calling]
+expect_registered = true
