@@ -34,11 +34,9 @@ ACCESS_RESTRICTED_SETTINGS = "allow"
 WRITE_SETTINGS = "allow"
 
 # ---- Plain settings -----------------------------------------------------------------------
-# `settings put <namespace> <key> <value>`. Bigme's default turns on high-contrast text for every
-# app; that also outlines text on the Android Auto car screen. Set to "0" to trade e-ink text
-# crispness for a clean car screen.
-[settings.secure]
-high_text_contrast_enabled = "1"
+# `settings put <namespace> <key> <value>`. Only declare settings nothing else writes: e.g.
+# secure high_text_contrast_enabled is switched by Bigme itself (on while in use, off when the
+# screen sleeps), so it can't be pinned here.
 
 # MediaTek DuraSpeed (background app killer; force-stops apps 5 min after screen off). Only the
 # `system` value read at boot fully disables it: after changing it, REBOOT. Flipping it live
@@ -60,10 +58,9 @@ app_auto_restriction_enabled = "0"
 bad_versions = ["1.15.6"]
 
 # ---- Bigme per-app e-ink settings (Control Center > Eink center > App optimization) ---------
-# No command exists for these, so `apply` taps through the panel (phone must be unlocked).
-# `launch` is any activity of that app; the panel edits whichever app is in front.
+# Set directly through Bigme's display policy service (the same one the panel edits); the app is
+# restarted so it picks up the new density.
 [bigme_display."com.google.android.projection.gearhead"]
-launch = "com.google.android.projection.gearhead/.companion.settings.DefaultSettingsActivity"
 dpi = 300                  # Bigme ships 110, which shrinks the Android Auto car screen
 text_enhancement = false   # thick black text on the car screen
 

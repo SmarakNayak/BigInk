@@ -4,7 +4,6 @@
 
     device/phone [check]      report where the phone differs from hibreak.toml (default)
     device/phone apply        fix the differences
-    device/phone apply --no-ui   skip rules that have to tap through the phone's UI
 
 Every rule reads the phone's current state first and only changes what differs, so it is safe to
 run repeatedly (after a reset, an OTA, or an app update that undid something).
@@ -19,7 +18,6 @@ import subprocess
 import sys
 import time
 import tomllib
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -53,11 +51,6 @@ class Adb:
         m = re.search(r"versionName=(\S+)", self.sh(f"dumpsys package {pkg}"))
         return m.group(1) if m else None
 
-    def unlocked(self) -> bool:
-        power = self.sh("dumpsys power")
-        win = self.sh("dumpsys window")
-        return "mWakefulness=Awake" in power and "mDreamingLockscreen=true" not in win
-
 
 # ---- rules ---------------------------------------------------------------------------------
 
@@ -66,9 +59,7 @@ class Rule:
     name: str
     # Returns (ok, detail). ok=None means "can't tell" (e.g. app not installed).
     check: Callable[[], tuple[Optional[bool], str]]
-    apply: Optional[Callable[[], None]] = None
-    ui: bool = False          # needs the phone unlocked; taps through its UI
-    manual: bool = False      # apply only opens a screen for the user
+    apply: Optional[Callable[[], None]] = None   # None: check only
 
 
 UNRESTRICTED, OPTIMIZED, RESTRICTED = "unrestricted", "optimized", "restricted"
@@ -255,45 +246,12 @@ def wifi_calling_rule(adb: Adb, cfg: dict) -> Rule:
     return Rule("wi-fi calling", check)
 
 
-# ---- Bigme per-app display policy (UI automation) ------------------------------------------
-
-DPI_MIN, DPI_MAX = 110, 392        # range of Bigme's DPI slider on the HiBreak Pro
-
-
-class Ui:
-    def __init__(self, adb: Adb):
-        self.adb = adb
-
-    def dump(self) -> ET.Element:
-        self.adb.sh("uiautomator dump /sdcard/phone-ui.xml")
-        xml = self.adb.sh("cat /sdcard/phone-ui.xml")
-        return ET.fromstring(xml[xml.find("<"):])
-
-    @staticmethod
-    def find(root: ET.Element, text: str = None, rid: str = None) -> Optional[ET.Element]:
-        for n in root.iter("node"):
-            if text is not None and n.get("text", "").strip().lower() == text.lower():
-                return n
-            if rid is not None and n.get("resource-id") == rid:
-                return n
-        return None
-
-    @staticmethod
-    def bounds(n: ET.Element) -> tuple[int, int, int, int]:
-        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n.get("bounds")))
-        return x1, y1, x2, y2
-
-    def tap(self, n: ET.Element) -> None:
-        x1, y1, x2, y2 = self.bounds(n)
-        self.adb.run(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
-
-    def wait_for(self, text: str = None, rid: str = None, tries: int = 6) -> ET.Element:
-        for _ in range(tries):
-            n = self.find(self.dump(), text=text, rid=rid)
-            if n is not None:
-                return n
-            time.sleep(0.7)
-        raise RuntimeError(f"couldn't find {text or rid!r} on screen")
+# ---- Bigme per-app display policy ----------------------------------------------------------
+# Control Center > Eink center > App optimization edits Bigme's xrz_display_policy_service,
+# which also accepts calls from the adb shell. Transaction codes are from
+# xrz.framework.manager.IDisplayPolicyManager in /system/framework/framework.jar (firmware 3.1.6).
+TX_SET_DPI = 6               # setDpiForPackage(String pkg, int dpi)
+TX_SET_BLEACH_TEXT_PLUS = 15  # setBleachTextPlusForPackage(String pkg, int on): "Text enhancement"
 
 
 def display_policy(adb: Adb, pkg: str) -> Optional[dict[str, str]]:
@@ -306,6 +264,10 @@ def display_policy(adb: Adb, pkg: str) -> Optional[dict[str, str]]:
 def bigme_display_rules(adb: Adb, cfg: dict) -> list[Rule]:
     rules = []
     for pkg, want in cfg.items():
+        def describe(pol: dict[str, str]) -> str:
+            return f"dpi {pol.get('appDpi')}, text enhancement " + \
+                ("on" if pol.get("appBleachTextPlus") == "1" else "off")
+
         def check(pkg=pkg, want=want):
             if not adb.installed(pkg):
                 return None, "not installed"
@@ -317,76 +279,19 @@ def bigme_display_rules(adb: Adb, cfg: dict) -> list[Rule]:
                 diffs.append(f"dpi {pol.get('appDpi')} (want {want['dpi']})")
             if "text_enhancement" in want and (pol.get("appBleachTextPlus") == "1") != want["text_enhancement"]:
                 diffs.append(f"text enhancement {'on' if pol.get('appBleachTextPlus') == '1' else 'off'}")
-            return not diffs, ", ".join(diffs) or f"dpi {pol.get('appDpi')}, text enhancement " + \
-                ("on" if pol.get("appBleachTextPlus") == "1" else "off")
+            return not diffs, ", ".join(diffs) or describe(pol)
 
         def apply(pkg=pkg, want=want):
-            apply_display_policy(adb, pkg, want)
+            if "dpi" in want:
+                adb.run(f"service call xrz_display_policy_service {TX_SET_DPI} s16 {pkg} i32 {int(want['dpi'])}")
+            if "text_enhancement" in want:
+                on = 1 if want["text_enhancement"] else 0
+                adb.run(f"service call xrz_display_policy_service {TX_SET_BLEACH_TEXT_PLUS} s16 {pkg} i32 {on}")
+            # Restart the app so it picks up the new density.
+            adb.sh(f"am force-stop {pkg}")
 
-        rules.append(Rule(f"bigme display: {pkg}", check, apply, ui=True))
+        rules.append(Rule(f"bigme display: {pkg}", check, apply))
     return rules
-
-
-def apply_display_policy(adb: Adb, pkg: str, want: dict) -> None:
-    ui = Ui(adb)
-    launch = want.get("launch")
-    if launch:
-        adb.run(f"am start -n {launch}")
-    else:
-        adb.run(f"monkey -p {pkg} -c android.intent.category.LAUNCHER 1")
-    time.sleep(2.5)
-
-    # Bigme opens Control Center on a touch on the right half of the status bar.
-    size = re.findall(r"(\d+)x(\d+)", adb.sh("wm size"))[-1]
-    adb.run(f"input tap {int(int(size[0]) * 0.73)} 8")
-    ui.tap(ui.wait_for(text="Eink center"))
-    ui.tap(ui.wait_for(text="App optimization"))
-
-    def policy() -> dict[str, str]:
-        return display_policy(adb, pkg) or {}
-
-    def set_text_enhancement() -> None:
-        if "text_enhancement" not in want:
-            return
-        if (policy().get("appBleachTextPlus") == "1") != want["text_enhancement"]:
-            ui.tap(ui.wait_for(rid="com.android.settings:id/textCb"))
-            time.sleep(1)
-
-    set_text_enhancement()
-
-    if "dpi" in want:
-        target = int(want["dpi"])
-        root = ui.dump()
-        bar = ui.find(root, rid="com.android.settings:id/dpiSeekBar")
-        plus = ui.find(root, rid="com.android.settings:id/iv_add_dpi")
-        minus = ui.find(root, rid="com.android.settings:id/iv_minus_dpi")
-        if bar is None or plus is None or minus is None:
-            raise RuntimeError("DPI controls not found in the App optimization panel")
-        x1, y1, x2, y2 = ui.bounds(bar)
-        y = (y1 + y2) // 2
-
-        def x_for(dpi: int) -> int:
-            frac = (min(max(dpi, DPI_MIN), DPI_MAX) - DPI_MIN) / (DPI_MAX - DPI_MIN)
-            return int(x1 + 40 + frac * (x2 - x1 - 80))
-
-        for _ in range(80):
-            cur = int(policy().get("appDpi", target))
-            if cur == target:
-                break
-            if abs(cur - target) > 12:
-                adb.run(f"input swipe {x_for(cur)} {y} {x_for(target)} {y} 500")
-                time.sleep(1)
-            else:
-                ui.tap(plus if cur < target else minus)
-                time.sleep(0.4)
-        else:
-            raise RuntimeError(f"DPI stuck at {policy().get('appDpi')}")
-
-    # Toggling one setting has been seen to nudge the other; settle both.
-    set_text_enhancement()
-    adb.run("input keyevent BACK")
-    time.sleep(0.5)
-    adb.run("input keyevent HOME")
 
 
 # ---- main ----------------------------------------------------------------------------------
@@ -412,7 +317,6 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", nargs="?", choices=["check", "apply"], default="check")
     ap.add_argument("--config", type=Path, default=HERE / "hibreak.toml")
-    ap.add_argument("--no-ui", action="store_true", help="skip rules that tap through the phone's UI")
     args = ap.parse_args()
 
     cfg = tomllib.loads(args.config.read_text())
@@ -423,7 +327,6 @@ def main() -> int:
 
     rules = build_rules(adb, cfg)
     applying = args.mode == "apply"
-    unlocked = None
     remaining = 0
 
     for r in rules:
@@ -442,23 +345,8 @@ def main() -> int:
             print(f"  DIFF   {r.name}  ({detail})")
             remaining += 1
             continue
-        if r.ui:
-            if args.no_ui:
-                print(f"  DIFF   {r.name}  ({detail}; skipped, --no-ui)")
-                remaining += 1
-                continue
-            if unlocked is None:
-                unlocked = adb.unlocked()
-            if not unlocked:
-                print(f"  DIFF   {r.name}  ({detail}; unlock the phone and re-run)")
-                remaining += 1
-                continue
         try:
             r.apply()
-            if r.manual:
-                print(f"  TODO   {r.name}  ({detail}; opened its settings screen, flip it on the phone)")
-                remaining += 1
-                continue
             time.sleep(1)  # some settings (e.g. notification listeners) are saved asynchronously
             ok2, detail2 = r.check()
             if ok2:
