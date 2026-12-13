@@ -292,8 +292,23 @@ def _permission_write(adb, p, v):
 # xrz_display_policy_service accepts calls from the adb shell. Transaction codes are from
 # xrz.framework.manager.IDisplayPolicyManager in /system/framework/framework.jar (firmware 3.1.6).
 TX_SET_DPI = 6                # setDpiForPackage(String pkg, int dpi)
+TX_SET_BLEACH_MODE = 14       # setBleachModeForPackage(String pkg, int on): e-ink "bleach" on/off
 TX_SET_BLEACH_TEXT_PLUS = 15  # setBleachTextPlusForPackage(String pkg, int on): "Text enhancement"
-DISPLAY_FIELDS = {"dpi": ("appDpi", TX_SET_DPI), "text_enhancement": ("appBleachTextPlus", TX_SET_BLEACH_TEXT_PLUS)}
+TX_SET_TEXT_ENHANCE = 34      # setTextEnhanceForPackage(String pkg, int level): e-ink text shader strength
+TX_SET_REFRESH_MODE = 9       # setRefreshModeForPackage(String pkg, int mode): 178 Normal, 179 Speed, 180 Regal, 183 Hyper, -2147483471 HD256
+TX_SET_AUTO_CLEAN = 31        # setAutoCleanForPackage(String pkg, int on)
+TX_SET_ANTI_FLICKER = 32      # setAntiFlickerForPackage(String pkg, int on): "Antishake"
+TX_SET_COLOR_MODE = 33        # setColorModeForPackage(String pkg, int mode): 0 Default, 1 Magazine, 2 Comic, 3 Video, 4 Custom
+DISPLAY_FIELDS = {          # config name -> (field in dumpsys xrz_display_policy_service, setter)
+    "dpi": ("appDpi", TX_SET_DPI),
+    "bleach": ("appBleachMode", TX_SET_BLEACH_MODE),
+    "text_enhancement": ("appBleachTextPlus", TX_SET_BLEACH_TEXT_PLUS),
+    "text_enhance": ("appTextEnhance", TX_SET_TEXT_ENHANCE),
+    "refresh_mode": ("refreshMode", TX_SET_REFRESH_MODE),
+    "auto_clean": ("appAutoClean", TX_SET_AUTO_CLEAN),
+    "anti_flicker": ("appAntiFlicker", TX_SET_ANTI_FLICKER),
+    "color_mode": ("appColorMode", TX_SET_COLOR_MODE),
+}
 
 
 def display_policy(adb: Adb, pkg: str) -> Optional[dict[str, str]]:
@@ -306,7 +321,15 @@ def display_policy(adb: Adb, pkg: str) -> Optional[dict[str, str]]:
 def _display_read(adb, p):
     if not adb.installed(p[0]):
         return NOT_INSTALLED
-    pol = display_policy(adb, p[0]) or {}
+    pol = display_policy(adb, p[0])
+    if pol is None:
+        # No Bigme policy for the app: Bigme's framework then forces the phone's own density
+        # (ro.sf.lcd_density) on it, so that's its effective dpi.
+        if p[1] == "dpi":
+            return adb.sh("getprop ro.sf.lcd_density").strip()
+        if p[1] == "text_enhance":   # Bigme's default for apps without a policy
+            return adb.sh("getprop ro.vendor.xrz.default_text_enhance").strip()
+        return "none"
     return pol.get(DISPLAY_FIELDS[p[1]][0], "none")
 
 

@@ -123,11 +123,70 @@ bad_versions = ["1.15.6"]
 # restarted so it picks up the new density.
 [defaults.bigme_display."com.google.android.projection.gearhead"]
 dpi = 110                 # Bigme's own profile for Android Auto (as shipped)
+bleach = true             # e-ink bleaching (appBleachMode=1)
 text_enhancement = true
+text_enhance = 80         # e-ink text shader strength
 
 [bigme_display."com.google.android.projection.gearhead"]
-dpi = 300                  # Bigme ships 110, which shrinks the Android Auto car screen
+dpi = 240                  # = the car screen's density. Bigme's framework forces ONE density on
+                           # every display an app draws on (ResourcesImpl.updateConfiguration; only
+                           # WeChat is exempt), car screens included; "no override" still forces the
+                           # phone's 300. At 300 Spotify's template screens were drawn too large for
+                           # the 240-dpi car display. Cost: Android Auto's phone settings screen
+                           # renders at 240. Another car may ask for a different density.
+bleach = false             # e-ink colour processing has no place on a colour car screen
 text_enhancement = false   # thick black text on the car screen
+text_enhance = 0           # see the note below
+
+# Apps that draw their own screens on the car display need the car's density too (Bigme forces
+# one density per app): Google Maps draws the map on its own virtual display (at 300 its touch
+# targets didn't line up, nothing was clickable), the Google app and Gemini draw the Assistant.
+# Cost: they render smaller on the phone. Default 300 = no Bigme policy (the phone's density).
+[defaults.bigme_display."com.google.android.apps.maps"]
+dpi = 300
+text_enhance = 70
+[bigme_display."com.google.android.apps.maps"]
+dpi = 240
+text_enhance = 0
+
+[defaults.bigme_display."com.google.android.googlequicksearchbox"]
+dpi = 300
+text_enhance = 70
+[bigme_display."com.google.android.googlequicksearchbox"]
+dpi = 240
+text_enhance = 0
+
+[defaults.bigme_display."com.google.android.apps.bard"]
+dpi = 300
+text_enhance = 70
+[bigme_display."com.google.android.apps.bard"]
+dpi = 240
+text_enhance = 0
+
+# Bigme's e-ink text shader (appTextEnhance) is pushed globally from whichever app is in front,
+# and it reaches the car display too: dark outlines, oversharpened/jagged text and icons in
+# Android Auto. Set to 0 for every app that runs or draws in Android Auto (r/Bigme HiBreak guide
+# 4b). Cost: these apps lose Bigme's text sharpening on the phone. Defaults are Bigme's values
+# (70 when the app has no policy).
+[defaults.bigme_display."com.spotify.music"]
+text_enhance = 70
+[bigme_display."com.spotify.music"]
+text_enhance = 0
+
+[defaults.bigme_display."com.google.android.gms"]
+text_enhance = 40
+[bigme_display."com.google.android.gms"]
+text_enhance = 0
+
+[defaults.bigme_display."com.google.android.apps.googleassistant"]
+text_enhance = 70
+[bigme_display."com.google.android.apps.googleassistant"]
+text_enhance = 0
+
+[defaults.bigme_display."com.google.android.as"]
+text_enhance = 70
+[bigme_display."com.google.android.as"]
+text_enhance = 0
 
 # ---- Bigme / OEM apps ---------------------------------------------------------------------
 # `disabled` is the complete list of packages switched off for the user (`pm disable-user`).
@@ -187,3 +246,25 @@ disabled = [
 # BigInk's icon is crossed out in that state: unlock, then toggle airplane mode on and off.
 [wifi_calling]
 expect_registered = true
+
+# Screensaver (com.xrz.standby): while the phone is locked it is the front app, so its e-ink
+# profile is pushed to the Android Auto display too. Bigme ships it as Comic + text shader 70,
+# which crushes colours and outlines text/icons in the car. Fix from the r/Bigme HiBreak guide 4a
+# (E-ink Centre -> Custom, HD256, Antishake on, AutoClean on), plus text_enhance 0 (guide 4b).
+[defaults.bigme_display."com.xrz.standby"]
+color_mode = 2             # Comic
+refresh_mode = 178         # Normal
+anti_flicker = true
+auto_clean = true
+text_enhance = 70
+[bigme_display."com.xrz.standby"]
+color_mode = 4             # Custom
+refresh_mode = -2147483471 # HD256
+text_enhance = 0
+
+# Phone app (calls in Android Auto). The guide lists Google Phone (com.google.android.dialer);
+# this phone uses Bigme's dialer, which is the DIALER role holder.
+[defaults.bigme_display."com.android.dialer"]
+text_enhance = 50
+[bigme_display."com.android.dialer"]
+text_enhance = 0
