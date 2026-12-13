@@ -5,16 +5,17 @@
 serial = ""
 
 # ---- Background running -------------------------------------------------------------------
-# Whitelist: only these apps get unrestricted battery use + exemption from battery optimisation.
-# Every other app keeps Android's normal battery management (Doze, app standby).
-# MediaTek DuraSpeed is turned off below: it force-stopped and re-restricted non-whitelisted apps
-# 5 min after screen off, and its own whitelist can't be saved without root.
-# Empty on purpose: with DuraSpeed off, nothing needs it. Music apps are protected by their
-# playback notification, WHOOP is exempted automatically as the strap's companion app, and
-# messaging apps are woken by Google push. Add an app here only if it misbehaves in sleep
-# (first candidate: com.tailscale.ipn if the VPN drops).
+# Battery mode of EVERY third-party app (Settings > Apps > App battery usage):
+#   unrestricted = [...]  -> Unrestricted (no background limits, exempt from Doze)
+#   restricted   = [...]  -> Restricted (no background work at all)
+#   anything else         -> Optimized, Android's default
+# `apply` resets every other app to Optimized, so manual changes made on the phone are undone.
+# Companion-device apps (WHOOP, for its strap) are exempted by Android itself and stay Unrestricted.
+# With DuraSpeed off (below) little needs Unrestricted: music apps are protected while playing,
+# messaging apps are woken by Google push. First candidate if it drops in sleep: com.tailscale.ipn.
 [background]
 unrestricted = []
+restricted = []
 
 # ---- BigInk launcher ----------------------------------------------------------------------
 # Not built or installed here (see README "Build"); only its roles and access are enforced.
@@ -39,13 +40,18 @@ WRITE_SETTINGS = "allow"
 [settings.secure]
 high_text_contrast_enabled = "1"
 
-# MediaTek DuraSpeed (background app killer). Read from `system` at boot and watched in `global`;
-# unset means on. `adb shell dumpsys duraspeed status` prints the live state.
+# MediaTek DuraSpeed (background app killer; force-stops apps 5 min after screen off). Only the
+# `system` value read at boot fully disables it: after changing it, REBOOT. Flipping it live
+# makes `dumpsys duraspeed status` say false while the screen-off clean-up keeps running.
+# Unset means on. Verify after a reboot with `adb shell dumpsys duraspeed status` -> false.
 [settings.system]
 "setting.duraspeed.enabled" = "0"
 
 [settings.global]
 "setting.duraspeed.enabled" = "0"
+# Android Battery Manager > "Manage apps automatically": demotes rarely opened apps to
+# Restricted. Unset means on.
+app_auto_restriction_enabled = "0"
 
 # ---- Volume popup -------------------------------------------------------------------------
 # com.xrz.standby draws the volume slider. These builds lock its provider so SystemUI can't
