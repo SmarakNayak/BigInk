@@ -240,16 +240,19 @@ def standby_rule(adb: Adb, cfg: dict) -> Rule:
 
 
 def wifi_calling_rule(adb: Adb, cfg: dict) -> Rule:
+    """Check only. Reads the current service state of each SIM slot (the lines that start with
+    `mServiceState=`); the rest of the dump is history. If Wi-Fi calling is switched on but not
+    registered, BigInk's status bar icon is crossed out; toggling airplane mode resets the radio
+    (e.g. after the carrier rejects registration with a 403 following a reboot)."""
     def check():
         reg = adb.sh("dumpsys telephony.registry")
-        states = re.findall(r"transportType=WLAN registrationState=(\w+)", reg)
-        on = "HOME" in states or "ROAMING" in states
-        return on == bool(cfg.get("expect_registered", True)), "registered over Wi-Fi" if on else "not registered"
+        current = [l for l in reg.splitlines() if l.lstrip().startswith("mServiceState=")]
+        on = any(re.search(r"transportType=WLAN registrationState=(HOME|ROAMING)", l) for l in current)
+        want = bool(cfg.get("expect_registered", True))
+        detail = "registered over Wi-Fi" if on else "not registered (toggle airplane mode to reset the radio)"
+        return on == want, detail
 
-    def apply():
-        adb.run("am start -a android.settings.WIFI_CALLING_SETTINGS")
-
-    return Rule("wi-fi calling", check, apply, manual=True)
+    return Rule("wi-fi calling", check)
 
 
 # ---- Bigme per-app display policy (UI automation) ------------------------------------------

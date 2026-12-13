@@ -68,7 +68,8 @@ dpi = 300                  # Bigme ships 110, which shrinks the Android Auto car
 text_enhancement = false   # thick black text on the car screen
 
 # ---- Wi-Fi calling (check only) -----------------------------------------------------------
-# The toggle lives in the phone's SIM database, which adb can't write. `apply` opens the
-# Wi-Fi calling screen if it's not registered so you can flip it.
+# The switch lives in the phone's SIM database, which adb can't write; turn it on in Settings.
+# If it's on but not registered (BigInk's status bar icon is crossed out), toggle airplane mode:
+# the carrier can reject registration after a reboot and the modem won't retry until the radio resets.
 [wifi_calling]
 expect_registered = true
