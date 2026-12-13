@@ -11,6 +11,10 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -57,7 +61,16 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     private var callback: TelephonyCallback? = null
 
     private var view: IconView? = null
-    private var wfcActive = false
+    /** Icon on screen, either state. */
+    private var showIndicator = false
+    /** Wi-Fi calling should work but isn't registered: draw the icon crossed out. */
+    private var broken = false
+    private var registered = false
+    private var voiceSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val validatedWifi = mutableSetOf<Network>()
+    private val markBroken = Runnable { brokenGraceOver = true; evaluate() }
+    private var brokenGraceOver = false
     private var lastBounds: Rect? = null
     private var started = false
     private var statusBarWindowId = -1
@@ -78,7 +91,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
                 ticks = 0
                 refreshWfcState()
             }
-            if (wfcActive && (attachedVisible || view?.visibility == View.VISIBLE)) scheduleRelayout()
+            if (showIndicator && (attachedVisible || view?.visibility == View.VISIBLE)) scheduleRelayout()
             handler.postDelayed(this, PLACEMENT_REFRESH_MS)
         }
     }
@@ -87,6 +100,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         if (started) return
         started = true
         registerTelephony()
+        registerWifi()
         refreshWfcState()
         handler.postDelayed(periodic, PLACEMENT_REFRESH_MS)
     }
@@ -98,6 +112,11 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
             callback?.let { tm?.unregisterTelephonyCallback(it) }
         } catch (_: Exception) {}
         callback = null
+        try {
+            networkCallback?.let { service.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {}
+        networkCallback = null
+        validatedWifi.clear()
         removeView()
     }
 
@@ -108,7 +127,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
      * system_server and costs SystemUI nothing.
      */
     fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!started || !wfcActive) return
+        if (!started || !showIndicator) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> onWindowsChanged()
             // A notification icon may have been added to / removed from the left side.
@@ -127,13 +146,15 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     private fun registerTelephony() {
         val base = service.getSystemService(TelephonyManager::class.java) ?: return
         val subId = SubscriptionManager.getDefaultVoiceSubscriptionId()
+        voiceSubId = subId
         val t = if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
             base.createForSubscriptionId(subId)
         } else base
         tm = t
         val cb = object : TelephonyCallback(), TelephonyCallback.ServiceStateListener {
             override fun onServiceStateChanged(serviceState: ServiceState) {
-                setWfcActive(isOnWifiCalling(serviceState))
+                registered = isOnWifiCalling(serviceState)
+                evaluate()
             }
         }
         try {
@@ -146,10 +167,83 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         }
     }
 
+    /** Track Wi-Fi networks with working internet; Wi-Fi calling is only expected on one. */
+    private fun registerWifi() {
+        val cm = service.getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val changed = if (ok) validatedWifi.add(network) else validatedWifi.remove(network)
+                if (changed) evaluate()
+            }
+
+            override fun onLost(network: Network) {
+                if (validatedWifi.remove(network)) evaluate()
+            }
+        }
+        try {
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(req, cb, handler)
+            networkCallback = cb
+        } catch (e: Exception) {
+            Log.w(TAG, "registerNetworkCallback failed; broken-state detection disabled", e)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun refreshWfcState() {
         val ss = try { tm?.serviceState } catch (_: Exception) { null } ?: return
-        setWfcActive(isOnWifiCalling(ss))
+        registered = isOnWifiCalling(ss)
+        evaluate()
+    }
+
+    /**
+     * Whether the user has Wi-Fi calling switched on for the voice SIM. Android's own API for
+     * this needs a privileged permission; MediaTek mirrors the per-SIM switch into
+     * persist.vendor.mtk.wfc.enable as a bitmask (bit n = SIM slot n), which apps can read.
+     * Returns null when unknown (non-MediaTek, unreadable), and then nothing is shown as broken.
+     */
+    private fun wfcSwitchedOn(): Boolean? {
+        val slot = SubscriptionManager.getSlotIndex(voiceSubId)
+        if (slot < 0) return null
+        val raw = try {
+            ProcessBuilder("getprop", "persist.vendor.mtk.wfc.enable").start()
+                .inputStream.bufferedReader().use { it.readText() }.trim()
+        } catch (_: Exception) { "" }
+        val mask = raw.toIntOrNull() ?: return null
+        return mask and (1 shl slot) != 0
+    }
+
+    /**
+     * Registered -> normal icon. Switched on + Wi-Fi with internet + still not registered after
+     * [BROKEN_GRACE_MS] -> crossed-out icon (e.g. the carrier rejected registration with a 403
+     * after a reboot; toggling airplane mode resets the radio). Anything else -> hidden.
+     */
+    private fun evaluate() {
+        val expected = !registered && validatedWifi.isNotEmpty() && wfcSwitchedOn() == true
+        if (!expected) {
+            handler.removeCallbacks(markBroken)
+            brokenGraceOver = false
+        } else if (!brokenGraceOver && !handler.hasCallbacks(markBroken)) {
+            handler.postDelayed(markBroken, BROKEN_GRACE_MS)
+        }
+        val newBroken = expected && brokenGraceOver
+        setState(show = registered || newBroken, crossed = newBroken)
+    }
+
+    private fun setState(show: Boolean, crossed: Boolean) {
+        if (crossed != broken) {
+            broken = crossed
+            view?.crossed = crossed
+            attachedIcon?.crossed = crossed
+        }
+        if (show == showIndicator) return
+        showIndicator = show
+        Log.i(TAG, "indicator shown=$show crossed=$crossed (registered=$registered)")
+        if (show) scheduleRelayout() else removeView()
     }
 
     private fun isOnWifiCalling(ss: ServiceState): Boolean =
@@ -160,13 +254,6 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
                 nri.accessNetworkTechnology == TelephonyManager.NETWORK_TYPE_IWLAN
         }
 
-    private fun setWfcActive(active: Boolean) {
-        if (active == wfcActive) return
-        wfcActive = active
-        Log.i(TAG, "Wi-Fi calling active=$active")
-        if (active) scheduleRelayout() else removeView()
-    }
-
     // ---- Placement -----------------------------------------------------------------------
 
     /**
@@ -175,7 +262,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
      * A trailing pass after SystemUI's animations settle lands us on the final position.
      */
     private fun scheduleRelayout() {
-        if (!wfcActive) return
+        if (!showIndicator) return
         if (!handler.hasCallbacks(relayout)) {
             val wait = (lastPlacementAt + MIN_INTERVAL_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L)
             handler.postDelayed(relayout, wait)
@@ -247,7 +334,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     }
 
     private fun updatePlacement() {
-        if (!wfcActive) return
+        if (!showIndicator) return
         lastPlacementAt = SystemClock.uptimeMillis()
         val state = readWindows()
         // Attached: a hidden/covered status bar takes our surface with it; keep it as is.
@@ -330,7 +417,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
                 val display = service.getSystemService(DisplayManager::class.java)
                     ?.getDisplay(Display.DEFAULT_DISPLAY) ?: return false
                 val host = SurfaceControlViewHost(service, display, Binder())
-                val icon = IconView(service)
+                val icon = IconView(service).also { it.crossed = broken }
                 host.setView(icon, size, size)
                 val sc = host.surfacePackage?.surfaceControl ?: run { host.release(); return false }
                 SurfaceControl.Transaction().setLayer(sc, 1).setVisibility(sc, false).apply()
@@ -403,7 +490,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         val lp = buildParams(bounds)
         try {
             if (existing == null) {
-                val v = IconView(service)
+                val v = IconView(service).also { it.crossed = broken }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     var lastVisible: Boolean? = null
                     v.setOnApplyWindowInsetsListener { _, insets ->
@@ -466,8 +553,19 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         title = "BigInkWfcIndicator"
     }
 
-    /** Handset with Wi-Fi arcs, drawn to match the size of SystemUI's own icons. */
+    /**
+     * Handset with Wi-Fi arcs, drawn to match the size of SystemUI's own icons. [crossed] adds
+     * a slash (Wi-Fi calling should work but isn't registered).
+     */
     private class IconView(context: Context) : View(context) {
+        var crossed = false
+            set(value) {
+                if (field == value) return
+                field = value
+                contentDescription = if (value) "Wi-Fi calling not working" else "Wi-Fi calling"
+                invalidate()
+            }
+
         private val handset = PathParser.createPathFromPathData(HANDSET_PATH)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -509,6 +607,11 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
                 canvas.drawArc(oval, 270f, 90f, false, stroke)
             }
             canvas.drawCircle(cx, cy, 1.3f, fill)
+            if (crossed) {
+                // Slash from top-left to bottom-right, like Android's "off" icons.
+                stroke.strokeWidth = 2.2f
+                canvas.drawLine(2f, 2f, 22f, 22f, stroke)
+            }
             canvas.restore()
         }
     }
@@ -524,6 +627,8 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         private const val MIN_INTERVAL_MS = 250L
         private const val PERIODIC_MS = 60_000L
         private const val PLACEMENT_REFRESH_MS = 5_000L
+        // Wi-Fi calling registers within ~5 s of Wi-Fi coming up; longer means it's stuck.
+        private const val BROKEN_GRACE_MS = 45_000L
 
         // Material "call" glyph, 24x24.
         private const val HANDSET_PATH =
