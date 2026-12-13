@@ -50,6 +50,9 @@ WRITE_SETTINGS = "allow"
 # Android Battery Manager > "Manage apps automatically": demotes rarely opened apps to
 # Restricted. Unset means on.
 app_auto_restriction_enabled = "0"
+# Never expire adb authorisations (default: a PC that hasn't connected for 7 days must be
+# re-approved). Trade-off: every PC ever allowed stays allowed; revoke in Developer options.
+adb_allowed_connection_time = "0"
 
 # ---- Volume popup -------------------------------------------------------------------------
 # com.xrz.standby draws the volume slider. These builds lock its provider so SystemUI can't
@@ -63,6 +66,50 @@ bad_versions = ["1.15.6"]
 [bigme_display."com.google.android.projection.gearhead"]
 dpi = 300                  # Bigme ships 110, which shrinks the Android Auto car screen
 text_enhancement = false   # thick black text on the car screen
+
+# ---- Bigme / OEM apps ---------------------------------------------------------------------
+# `keep` are forced enabled, `disabled` are switched off with `pm disable-user` (reversible:
+# `adb shell pm enable <pkg>`). Usage notes are from the phone's usage stats on 2026-12-13.
+[packages]
+keep = [
+  "com.android.settings",          # Bigme Settings (xSettings): all system settings, hosts the Eink center panel, delivers Bigme app updates
+  "com.xrz.standby",               # draws the volume popup (LogoProvider) and runs the sleep screen
+  "com.xrz.sys.control",           # Control Center (frontlight, refresh modes); BigInk opens it
+  "com.xrz.appstore",              # channel for Bigme's fixes (delivered standby 1.15.18, which fixed the volume popup)
+  "com.mediatek.duraspeed",        # DuraSpeed is turned off in settings; keep the app so it can still notify if it ever kills an app again
+  "com.android.launcher3",         # stock launcher: fallback home if BigInk breaks or is reinstalled
+  "com.android.deskclock",         # alarms
+  "com.android.inputmethod.latin", # Bigme keyboard (BK_Input): fallback so there's always a keyboard if Gboard breaks
+  "com.xrz.res.service",           # shared resource provider for Bigme system apps; removing it may break them
+  "com.xrz.mutidisplay",           # screen casting: kept by choice
+]
+disabled = [
+  # Never opened
+  "com.xrz.bookmall",              # Bigme book store
+  "com.xrz.bookself",              # Bigme bookshelf
+  "com.xrz.bigmecloud",            # Bigme cloud sync
+  "com.xrz.btranslate",            # Bigme translator
+  "com.xrz.scandoc",               # document scanner
+  "com.xrz.soundrecord",           # sound recorder
+  "com.xrz.music",                 # music player (Spotify/SoundCloud used instead)
+  "com.xrz.filemanager",           # file manager (Google Files used instead)
+  "com.sohu.inputmethod.sogou.oem",# Sogou Chinese keyboard (Gboard is the keyboard); bundled in xSettings, so disable, never uninstall
+  "com.ebook.wifitransferbook",    # send books to the Bigme reader over Wi-Fi
+  "com.xrz.dictapp",               # Bigme dictionary (used by the Bigme reader, which is disabled too)
+  "com.eusoft.eudic",              # OuLu dictionary
+  "com.socialnmobile.colordict",   # ColorDict dictionary
+  # Used briefly, replaced or not wanted
+  "com.xrz.hoverballdemo",         # floating navigation ball: replaced by BigInk's Edge Back + Control Center; bundled in xSettings
+  "com.xrz.ai",                    # Bigme AI assistant
+  "com.xrz.ebook",                 # Bigme launcher/reader: BigInk is the home app
+  "com.xrz.xreaderV3",             # Bigme reader
+  "com.b300.xrz.web",              # Bigme browser
+  "com.xsyt.faceregister",         # face unlock (not used); bundled in xSettings
+  "com.example.test",              # Bigme calendar (XRZCalendar.apk); was only a widget on the stock launcher
+  "com.ebook.imagemanager",        # Bigme gallery (may be what Settings uses to pick sleep-screen images)
+  "com.iflytek.speechcloud",       # iFlytek offline text-to-speech (Google TTS is the default engine)
+  "com.xrz.voice.text",            # Bigme voice typing; bundled in xSettings
+]
 
 # ---- Wi-Fi calling (check only) -----------------------------------------------------------
 # The switch lives in the phone's SIM database, which adb can't write; turn it on in Settings.

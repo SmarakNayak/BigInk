@@ -230,6 +230,41 @@ def standby_rule(adb: Adb, cfg: dict) -> Rule:
     return Rule("volume popup: com.xrz.standby version", check, apply)
 
 
+def packages_rule(adb: Adb, cfg: dict) -> Rule:
+    """`keep` packages must be enabled, `disabled` packages disabled for user 0.
+
+    Uses `pm disable-user`, never `pm uninstall`: several Bigme apps (Sogou, the floating ball,
+    face unlock, voice typing) are installed as ordinary apps from APKs bundled inside Bigme's
+    Settings (xSettings.apk assets/apk), so uninstalling deletes them outright and Settings may
+    reinstall them. Disabling leaves them in place and `pm enable <pkg>` undoes it. Packages
+    that aren't installed are ignored."""
+    keep = list(cfg.get("keep", []))
+    disabled = list(cfg.get("disabled", []))
+
+    def state() -> tuple[set[str], set[str]]:
+        installed = {l.removeprefix("package:").strip() for l in adb.sh("pm list packages").splitlines()}
+        off = {l.removeprefix("package:").strip() for l in adb.sh("pm list packages -d").splitlines()}
+        return installed, off
+
+    def diffs() -> list[tuple[str, str]]:
+        installed, off = state()
+        d = [(p, "disable") for p in disabled if p in installed and p not in off]
+        d += [(p, "enable") for p in keep if p in installed and p in off]
+        return d
+
+    def check():
+        d = diffs()
+        if not d:
+            return True, f"{len(keep)} kept enabled, {len(disabled)} disabled"
+        return False, "; ".join(f"{p} should be {'disabled' if a == 'disable' else 'enabled'}" for p, a in d)
+
+    def apply():
+        for p, action in diffs():
+            adb.run(f"pm disable-user --user 0 {p}" if action == "disable" else f"pm enable {p}")
+
+    return Rule("packages (keep / disabled)", check, apply)
+
+
 def wifi_calling_rule(adb: Adb, cfg: dict) -> Rule:
     """Check only. Reads the current service state of each SIM slot (the lines that start with
     `mServiceState=`); the rest of the dump is history. If Wi-Fi calling is switched on but not
@@ -308,6 +343,8 @@ def build_rules(adb: Adb, cfg: dict) -> list[Rule]:
     if "standby" in cfg:
         rules.append(standby_rule(adb, cfg["standby"]))
     rules += bigme_display_rules(adb, cfg.get("bigme_display", {}))
+    if "packages" in cfg:
+        rules.append(packages_rule(adb, cfg["packages"]))
     if "wifi_calling" in cfg:
         rules.append(wifi_calling_rule(adb, cfg["wifi_calling"]))
     return rules
