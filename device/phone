@@ -197,21 +197,43 @@ def accessibility_rule(adb: Adb, cfg: dict) -> Rule:
                     lambda: _secure_list(adb, "enabled_accessibility_services"), write)
 
 
-def home_rule(adb: Adb, cfg: dict) -> Rule:
-    """Home app (the HOME role holder) as a value: [launcher] home, else [defaults.launcher] home."""
-    default = cfg.get("defaults", {}).get("launcher", {}).get("home")
-    override = cfg.get("launcher", {}).get("home")
-    if default is None:
-        raise ConfigError("[launcher] needs [defaults.launcher] home (the factory home app)")
-    want = override or default
+def open_store(adb: Adb, pkg: str, _opened: set = set()) -> str:
+    """Open the app's Play Store page on the phone (once per run); you tap Install. adb can't
+    install Play Store apps itself: there is no APK to push, only the store can fetch it."""
+    if pkg not in _opened:
+        _opened.add(pkg)
+        adb.sh(f"am start -a android.intent.action.VIEW -d market://details?id={pkg} com.android.vending")
+    return f"{pkg} is not installed: opened its Play Store page on the phone, tap Install and re-run"
 
-    def check():
-        holders = adb.sh("cmd role get-role-holders android.app.role.HOME").split()
-        return want in holders, ", ".join(holders) or "none"
 
-    src = "" if override else " (default)"
-    return Rule(f"home app = {want}{src}", check,
-                lambda: adb.run(f"cmd role add-role-holder android.app.role.HOME {want}"))
+def role_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    """Default apps (role holders: HOME, DIALER, SMS...) as values: [roles] <role>, else
+    [defaults.roles] <role>. Role names are short (`DIALER` -> android.app.role.DIALER)."""
+    defaults = cfg.get("defaults", {}).get("roles", {})
+    overrides = cfg.get("roles", {})
+    missing = [r for r in overrides if r not in defaults]
+    if missing:
+        raise ConfigError("[roles] without a default under [defaults.roles]: " + ", ".join(missing))
+    rules = []
+    for role, default in defaults.items():
+        want = overrides.get(role, default)
+        full = role if "." in role else f"android.app.role.{role}"
+
+        def check(full=full, want=want):
+            holders = adb.sh(f"cmd role get-role-holders {full}").split()
+            cur = ", ".join(holders) or "none"
+            if want not in holders and not adb.installed(want):
+                return False, f"{cur}; {want} is not installed (install it from the Play Store)"
+            return want in holders, cur
+
+        def apply(full=full, want=want):
+            if not adb.installed(want):
+                raise RuntimeError(open_store(adb, want))
+            adb.run(f"cmd role add-role-holder {full} {want}")
+
+        src = "" if role in overrides else " (default)"
+        rules.append(Rule(f"default app: {role} = {want}{src}", check, apply))
+    return rules
 
 
 def standby_rule(adb: Adb, cfg: dict) -> Rule:
@@ -496,6 +518,111 @@ def bigink_profiles_rule(adb: Adb, cfg: dict, profiles: dict) -> Rule:
     return Rule(f"BigInk Android Auto profiles ({', '.join(profiles)})", check, write)
 
 
+# ---- BigInk app drawer: hidden apps and renamed apps ------------------------------------------
+#
+# Both live in BigInk's SharedPreferences (shared_prefs/com.github.gezimos.inkos.xml):
+#   HIDDEN_APPS            string set; an entry is "pkg", "pkg|UserHandle{0}" or
+#                          "pkg|shortcut|user" (AppsRepository hides a package if any matches)
+#   app_alias_<pkg>        string; the name shown instead of the app's label
+# SharedPreferences keeps the file in memory and rewrites it whole on the next change, so BigInk
+# is stopped before the file is edited and started again (as home) afterwards.
+
+BIGINK_PREFS = "shared_prefs/com.github.gezimos.inkos.xml"
+
+
+class BigInkPrefs:
+    def __init__(self, adb: Adb, pkg: str):
+        self.adb, self.pkg = adb, pkg
+
+    def load(self):
+        import xml.etree.ElementTree as ET
+        raw = self.adb.sh(f"run-as {self.pkg} cat {BIGINK_PREFS} 2>/dev/null")
+        if "<map" not in raw:
+            raise RuntimeError(f"can't read {self.pkg} {BIGINK_PREFS} (debug build installed?)")
+        return ET.fromstring(raw)
+
+    def hidden(self) -> list[str]:
+        node = self.load().find("set[@name='HIDDEN_APPS']")
+        return [] if node is None else [s.text or "" for s in node.findall("string")]
+
+    def alias(self, pkg: str) -> str:
+        node = self.load().find(f"string[@name='app_alias_{pkg}']")
+        return "unset" if node is None or not node.text else node.text
+
+    def edit(self, change: Callable) -> None:
+        """Stop BigInk, apply change(root) to its prefs, write the file back, start BigInk.
+        Force-stop makes Android drop BigInk's accessibility service from the enabled list; the
+        accessibility rule runs after these rules and turns it back on in the same apply."""
+        import xml.etree.ElementTree as ET
+        self.adb.run(f"am force-stop {self.pkg}")
+        root = self.load()
+        change(root)
+        body = b"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n" + ET.tostring(root, encoding="utf-8")
+        b64 = base64.b64encode(body).decode()
+        # A leftover .bak would be restored over the new file on BigInk's next start.
+        self.adb.run(f"run-as {self.pkg} sh -c 'echo {b64} | base64 -d > {BIGINK_PREFS}.new"
+                     f" && mv {BIGINK_PREFS}.new {BIGINK_PREFS} && rm -f {BIGINK_PREFS}.bak'")
+        self.adb.sh("am start -a android.intent.action.MAIN -c android.intent.category.HOME")
+
+
+def bigink_hidden_rule(adb: Adb, cfg: dict) -> Rule:
+    """Apps hidden from BigInk's drawer, as a set of package names. Entries BigInk itself wrote
+    as "pkg|user" count as that package, so hiding in the app and here agree."""
+    prefs = BigInkPrefs(adb, cfg.get("bigink", {}).get("package", "app.bigink.debug"))
+
+    def current() -> list[str]:
+        return list(dict.fromkeys(e.split("|")[0] for e in prefs.hidden()))
+
+    def write(want, missing, extra):
+        import xml.etree.ElementTree as ET
+
+        def change(root):
+            node = root.find("set[@name='HIDDEN_APPS']")
+            if node is None:
+                node = ET.SubElement(root, "set", name="HIDDEN_APPS")
+            for s in list(node):
+                node.remove(s)
+            for p in want:
+                ET.SubElement(node, "string").text = p
+        prefs.edit(change)
+
+    return set_rule("BigInk hidden apps", target_set(cfg, "bigink_hidden", "apps"), current, write)
+
+
+def bigink_alias_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    """Renamed apps in BigInk: [bigink_alias] pkg = "name", else [defaults.bigink_alias] (unset =
+    the app's own label)."""
+    prefs = BigInkPrefs(adb, cfg.get("bigink", {}).get("package", "app.bigink.debug"))
+    defaults = cfg.get("defaults", {}).get("bigink_alias", {})
+    overrides = cfg.get("bigink_alias", {})
+    missing = [p for p in overrides if p not in defaults]
+    if missing:
+        raise ConfigError("[bigink_alias] without a default under [defaults.bigink_alias]: " + ", ".join(missing))
+    rules = []
+    for pkg, default in defaults.items():
+        want = overrides.get(pkg, default)
+
+        def check(pkg=pkg, want=want):
+            if not adb.installed(pkg):
+                return None, "not installed"
+            cur = prefs.alias(pkg)
+            return cur == want, cur
+
+        def apply(pkg=pkg, want=want):
+            import xml.etree.ElementTree as ET
+
+            def change(root):
+                for n in root.findall(f"string[@name='app_alias_{pkg}']"):
+                    root.remove(n)
+                if want != "unset":
+                    ET.SubElement(root, "string", name=f"app_alias_{pkg}").text = want
+            prefs.edit(change)
+
+        src = "" if pkg in overrides else " (default)"
+        rules.append(Rule(f"BigInk name: {pkg} = {want}{src}", check, apply))
+    return rules
+
+
 # ---- packages: Android default per package, plus the disabled list ------------------------
 
 def packages_rule(adb: Adb, cfg: dict) -> Rule:
@@ -509,10 +636,13 @@ def packages_rule(adb: Adb, cfg: dict) -> Rule:
     the system or the app itself) are left alone: Bigme's and Google's setup explicitly enable
     many apps (Play Store, Wallet, Maps...) that may be disabled in their manifest, so resetting
     those to default could switch them off."""
-    disabled = set(cfg.get("disabled", []))
+    # `replace` = {old: new}: old is disabled like the `disabled` list, but only once its
+    # replacement is installed, so the phone is never left without a dialer or an alarm clock.
+    replace: dict[str, str] = dict(cfg.get("replace", {}))
+    disabled = set(cfg.get("disabled", [])) | set(replace)
     overlap = disabled & set(cfg.get("keep", []))
     if overlap:
-        raise ConfigError("packages in both keep and disabled: " + ", ".join(sorted(overlap)))
+        raise ConfigError("packages in both keep and disabled/replace: " + ", ".join(sorted(overlap)))
 
     def states() -> dict[str, int]:
         """Enabled state (user 0) of every package that isn't in the default state."""
@@ -531,19 +661,28 @@ def packages_rule(adb: Adb, cfg: dict) -> Rule:
     def installed() -> set[str]:
         return {l.removeprefix("package:").strip() for l in adb.sh("pm list packages").splitlines()}
 
+    def blocked(inst: set[str]) -> list[str]:
+        """Replaced packages whose replacement isn't installed: left enabled."""
+        return [old for old, new in sorted(replace.items()) if new not in inst]
+
     def diffs() -> list[tuple[str, str]]:
         st, inst = states(), installed()
-        d = [(p, "disable") for p in sorted(disabled & inst) if st.get(p) not in (2, 3)]
+        held = set(blocked(inst))
+        d = [(p, "disable") for p in sorted((disabled - held) & inst) if st.get(p) not in (2, 3)]
         d += [(p, "default") for p, s in sorted(st.items()) if p not in disabled and s == 3]
         return d
 
     def check():
-        d = diffs()
-        if not d:
+        d, held = diffs(), blocked(installed())
+        parts = [f"{p} -> {'disabled' if a == 'disable' else 'default state'}" for p, a in d]
+        parts += [f"{p} kept until {replace[p]} is installed" for p in held]
+        if not parts:
             return True, f"{len(disabled)} disabled, everything else default"
-        return False, "; ".join(f"{p} -> {'disabled' if a == 'disable' else 'default state'}" for p, a in d)
+        return False, "; ".join(parts)
 
     def apply():
+        for old in blocked(installed()):
+            print(f"         {open_store(adb, replace[old])}")
         for p, action in diffs():
             adb.run(f"pm disable-user --user 0 {p}" if action == "disable" else f"pm default-state {p}")
 
@@ -608,8 +747,10 @@ def build_rules(adb: Adb, cfg: dict, aa_choice: Optional[str] = None) -> list[Ru
     aa_keys = frozenset(("bigme_display", k) for k in next(iter(profiles.values()), {}))
     if "background" in cfg:
         rules.append(background_rule(adb, cfg["background"]))
-    if "launcher" in cfg:
-        rules.append(home_rule(adb, cfg))
+    rules += role_rules(adb, cfg)   # before packages: a replaced app loses its role first
+    if "bigink_hidden" in cfg:
+        rules.append(bigink_hidden_rule(adb, cfg))
+    rules += bigink_alias_rules(adb, cfg)
     if "accessibility" in cfg:
         rules.append(accessibility_rule(adb, cfg))
     if "notifications" in cfg:

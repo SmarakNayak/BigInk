@@ -27,13 +27,16 @@ serial = ""
 unrestricted = []
 restricted = []
 
-# ---- Home app and accessibility ------------------------------------------------------------
-# BigInk is not built or installed here (see README "Build"); only its roles and access are set.
-[defaults.launcher]
-home = "com.android.launcher3"   # Bigme's stock launcher (xLauncher3)
+# ---- Default apps (roles) and accessibility -------------------------------------------------
+# Role holders (`cmd role`). Short names mean android.app.role.<NAME>. Apps are not installed
+# here: BigInk is built separately (see README "Build"), Google apps come from the Play Store.
+[defaults.roles]
+HOME = "com.android.launcher3"   # Bigme's stock launcher (xLauncher3)
+DIALER = "com.android.dialer"    # Bigme Phone (light icon)
 
-[launcher]
-home = "app.bigink.debug"
+[roles]
+HOME = "app.bigink.debug"
+DIALER = "com.google.android.dialer"   # Google Phone; Bigme Phone is disabled below
 
 [defaults.accessibility]
 services = []                    # none enabled on a factory phone
@@ -43,6 +46,27 @@ add = [
   "app.bigink.debug/com.github.gezimos.inkos.services.ActionService",  # Edge Back, Control Center, VoWiFi indicator, App Blocker
 ]
 remove = []
+
+# ---- BigInk app drawer ----------------------------------------------------------------------
+# Written into BigInk's settings (BigInk restarts when they change). Hiding/renaming in the app
+# itself is undone by `apply`: declare it here instead.
+[defaults.bigink_hidden]
+apps = []   # nothing hidden on a fresh install
+
+[bigink_hidden]
+add = [
+  "com.android.launcher3",             # "Bigme OS5.0" + "Lock Screen": stock launcher, kept only as fallback home
+  "com.mediatek.gnss.nonframeworklbs", # "MTK Non-Framework LBS": MediaTek location service, not a user app
+]
+remove = []
+
+[defaults.bigink_alias]   # unset = the app's own name
+"com.google.android.apps.authenticator2" = "unset"   # "Authenticator"
+"com.azure.authenticator" = "unset"                  # "Authenticator"
+
+[bigink_alias]   # two apps are both called "Authenticator"
+"com.google.android.apps.authenticator2" = "Google Authenticator"
+"com.azure.authenticator" = "Microsoft Authenticator"
 
 # ---- Notification access (enabled_notification_listeners) ---------------------------------
 # An app that is neither in the default set nor in `add` loses notification access on apply. com.xrz.standby MUST be in the list:
@@ -191,7 +215,6 @@ keep = [
   "com.xrz.appstore",              # channel for Bigme's fixes (delivered standby 1.15.18, which fixed the volume popup)
   "com.mediatek.duraspeed",        # DuraSpeed is turned off in settings; keep the app so it can still notify if it ever kills an app again
   "com.android.launcher3",         # stock launcher: fallback home if BigInk breaks or is reinstalled
-  "com.android.deskclock",         # alarms
   "com.android.inputmethod.latin", # Bigme keyboard (BK_Input): fallback so there's always a keyboard if Gboard breaks
   "com.xrz.res.service",           # shared resource provider for Bigme system apps; removing it may break them
   "com.xrz.mutidisplay",           # screen casting: kept by choice
@@ -225,6 +248,13 @@ disabled = [
   # Disabled before this config existed (an earlier debloat); remove to re-enable
   "com.android.wallpaper",         # wallpaper & style picker
 ]
+# Bigme apps replaced by Google's: no duplicates. The old one is disabled only once the new one
+# is installed; until then `apply` opens the new one's Play Store page (tap Install, re-run).
+# Delete a line to get the Bigme app back.
+[packages.replace]
+"com.android.dialer" = "com.google.android.dialer"        # Bigme Phone -> Google Phone. Disabling it is also
+                                                          # the only fix for Bigme resetting the default dialer on reboot
+"com.android.deskclock" = "com.google.android.deskclock"  # Bigme Clock -> Google Clock. Alarms don't carry over: recreate them
 
 # ---- Wi-Fi calling (check only) -----------------------------------------------------------
 # The switch is saved in the SIM database; turn it on in Settings. (The adb shell can also set it:
@@ -250,11 +280,11 @@ color_mode = 4             # Custom
 refresh_mode = -2147483471 # HD256
 text_enhance = 0
 
-# Phone app (calls in Android Auto). The guide lists Google Phone (com.google.android.dialer);
-# this phone uses Bigme's dialer, which is the DIALER role holder.
-[defaults.bigme_display."com.android.dialer"]
-text_enhance = 50
-[android_auto.car."com.android.dialer"]
+# Phone app (calls in Android Auto): Google Phone, the DIALER role holder. 70 = Bigme's value for
+# apps without a policy (ro.vendor.xrz.default_text_enhance).
+[defaults.bigme_display."com.google.android.dialer"]
+text_enhance = 70
+[android_auto.car."com.google.android.dialer"]
 text_enhance = 0
 
 # ---- Android Auto profile ------------------------------------------------------------------
