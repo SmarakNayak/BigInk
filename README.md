@@ -74,6 +74,7 @@ A lightweight, offline focus blocker integrated directly into BigInk's existing 
 ### HiBreak Pro Haptics & VoWiFi Indicator
 - **HiBreak Pro ERM motor haptics** — uses `VibrationAttributes.USAGE_TOUCH` on API 33+, detects missing amplitude control, and scales spin-up duration so haptics actually fire across home apps, drawer, gestures, and edge back.
 - **VoWiFi status bar indicator** — renders a crisp Wi-Fi Calling icon attached to SystemUI's status bar window (hiding/showing in sync with the bar) when `ServiceState` reports active IWLAN/ePDG registration, working around Bigme's `MtkSystemUI` hardcoding `volteIcon = 0`.
+- **Wi‑Fi calling after a restart** — Vodafone AU rejects (SIP 403) Wi‑Fi calling registrations made before the first unlock: MediaTek's IMS stack can't send the location the network asks for until Google's network location provider starts. After a 403 the modem stops trying on every network until the radio is reset. The VoWiFi icon is crossed out in that state; toggle airplane mode on and off (after unlocking) to fix it.
 
 ### Device Helpers & Reproducible Builds
 - **Nix build shell (`shell.nix`)** — pinned JDK 17, Android SDK 36, `aapt2` override, and persisted `ANDROID_USER_HOME` (`../.android`) so debug signing keys survive NixOS reboots.

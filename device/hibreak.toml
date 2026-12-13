@@ -1,5 +1,15 @@
 # Desired state of the Bigme HiBreak Pro, applied with `device/phone apply`.
 # `device/phone check` (the default) only reports differences. Every rule is safe to re-run.
+#
+# How "default" works (no hidden state; this file is the whole truth):
+# - Values (settings, app-ops, permissions, Bigme display, home app): every managed value has
+#   its default under [defaults...]; the override tables say where it should differ.
+#   Target = override if present, else default.
+# - Sets (notification listeners, accessibility services): [defaults...] holds the factory set;
+#   the section's `add` / `remove` lists are the changes. Target = (default + add) - remove.
+# - Packages and battery modes: Android's per-app default, plus the lists in those sections.
+# Deleting an override or an add/remove entry puts the default back on the next apply. An
+# override without a default is an error: nothing is changed until it has one.
 
 # Leave empty to use $ANDROID_SERIAL or the only connected device.
 serial = ""
@@ -17,36 +27,64 @@ serial = ""
 unrestricted = []
 restricted = []
 
-# ---- BigInk launcher ----------------------------------------------------------------------
-# Not built or installed here (see README "Build"); only its roles and access are enforced.
+# ---- Home app and accessibility ------------------------------------------------------------
+# BigInk is not built or installed here (see README "Build"); only its roles and access are set.
+[defaults.launcher]
+home = "com.android.launcher3"   # Bigme's stock launcher (xLauncher3)
+
 [launcher]
-package = "app.bigink.debug"
-home = true
-accessibility_services = ["app.bigink.debug/com.github.gezimos.inkos.services.ActionService"]
+home = "app.bigink.debug"
+
+[defaults.accessibility]
+services = []                    # none enabled on a factory phone
+
+[accessibility]
+add = [
+  "app.bigink.debug/com.github.gezimos.inkos.services.ActionService",  # Edge Back, Control Center, VoWiFi indicator, App Blocker
+]
+remove = []
 
 # ---- Notification access (enabled_notification_listeners) ---------------------------------
-# Every app that should read notifications must be listed. com.xrz.standby MUST be in the list:
+# An app that is neither in the default set nor in `add` loses notification access on apply. com.xrz.standby MUST be in the list:
 # at every start standby checks whether the list mentions it and, if not, REPLACES the whole
 # list with only its own listener (Settings.Secure.putString in com.xrz.util.Utilities
 # .enableNotificationService, standby 1.15.18), wiping BigInk and Android Auto.
+[defaults.notifications]
+listeners = [   # allowed on a factory phone
+  "com.android.settings/com.xrz.settings.notification.NotificationServer",          # Bigme Settings' own listener
+  "com.android.launcher3/com.android.launcher3.notification.NotificationListener",  # Bigme's stock launcher
+]
+
 [notifications]
-listeners = [
+add = [
   "com.xrz.standby/com.xrz.settings.notify.MyNotifyService",   # Bigme sleep screen; listed so standby stops wiping the list
   "app.bigink.debug/com.github.gezimos.inkos.services.NotificationService",  # BigInk notification tray, widget and badges
   "com.google.android.projection.gearhead/com.google.android.gearhead.notifications.SharedNotificationListenerManager$ListenerService",  # Android Auto: notifications on the car screen
-  "com.android.settings/com.xrz.settings.notification.NotificationServer",   # Bigme Settings' own listener (was enabled by default)
 ]
+remove = []
 
-[permissions]
-"app.bigink.debug" = ["android.permission.READ_PHONE_STATE"]
+# ---- BigInk permissions and app-ops ---------------------------------------------------------
+# Permission values: granted | revoked. App-op values: allow | ignore | deny | foreground | default
+# (default = Android's default mode for that op).
+[defaults.permissions."app.bigink.debug"]
+"android.permission.READ_PHONE_STATE" = "revoked"   # runtime permission: not granted on install
+
+[permissions."app.bigink.debug"]
+"android.permission.READ_PHONE_STATE" = "granted"   # VoWiFi indicator reads the service state
+
+[defaults.appops."app.bigink.debug"]
+GET_USAGE_STATS = "default"
+ACCESS_RESTRICTED_SETTINGS = "default"
+WRITE_SETTINGS = "default"
 
 [appops."app.bigink.debug"]
-GET_USAGE_STATS = "allow"
-ACCESS_RESTRICTED_SETTINGS = "allow"
-WRITE_SETTINGS = "allow"
+GET_USAGE_STATS = "allow"              # recents, screen time
+ACCESS_RESTRICTED_SETTINGS = "allow"   # lets a sideloaded app enable its accessibility service
+WRITE_SETTINGS = "allow"               # brightness and other system settings from the launcher
 
 # ---- Plain settings -----------------------------------------------------------------------
-# `settings put <namespace> <key> <value>`. Only declare settings nothing else writes: e.g.
+# `settings put <namespace> <key> <value>`; the value "unset" deletes the setting, so the code
+# that reads it uses its built-in fallback. Only declare settings nothing else writes: e.g.
 # secure high_text_contrast_enabled is switched by Bigme itself (on while in use, off when the
 # screen sleeps), so it can't be pinned here.
 
@@ -54,8 +92,16 @@ WRITE_SETTINGS = "allow"
 # `system` value read at boot fully disables it: after changing it, REBOOT. Flipping it live
 # makes `dumpsys duraspeed status` say false while the screen-off clean-up keeps running.
 # Unset means on. Verify after a reboot with `adb shell dumpsys duraspeed status` -> false.
+[defaults.settings.system]
+"setting.duraspeed.enabled" = "unset"   # factory: unset -> DuraSpeed on
+
 [settings.system]
 "setting.duraspeed.enabled" = "0"
+
+[defaults.settings.global]
+"setting.duraspeed.enabled" = "unset"
+app_auto_restriction_enabled = "unset"   # factory: unset -> Battery Manager manages apps automatically
+adb_allowed_connection_time = "unset"    # factory: unset -> adb authorisations expire after 7 days unused
 
 [settings.global]
 "setting.duraspeed.enabled" = "0"
@@ -75,13 +121,21 @@ bad_versions = ["1.15.6"]
 # ---- Bigme per-app e-ink settings (Control Center > Eink center > App optimization) ---------
 # Set directly through Bigme's display policy service (the same one the panel edits); the app is
 # restarted so it picks up the new density.
+[defaults.bigme_display."com.google.android.projection.gearhead"]
+dpi = 110                 # Bigme's own profile for Android Auto (as shipped)
+text_enhancement = true
+
 [bigme_display."com.google.android.projection.gearhead"]
 dpi = 300                  # Bigme ships 110, which shrinks the Android Auto car screen
 text_enhancement = false   # thick black text on the car screen
 
 # ---- Bigme / OEM apps ---------------------------------------------------------------------
-# `keep` are forced enabled, `disabled` are switched off with `pm disable-user` (reversible:
-# `adb shell pm enable <pkg>`). Usage notes are from the phone's usage stats on 2026-12-13.
+# `disabled` is the complete list of packages switched off for the user (`pm disable-user`).
+# Any other package that a user/shell disabled goes back to its default state
+# (`pm default-state`). Packages enabled by setup (state 1) or disabled by the system itself
+# (state 2) are left alone. `keep` is
+# documentation of what must stay (it may not overlap `disabled`). Usage notes are from the
+# phone's usage stats on 2026-12-13.
 [packages]
 keep = [
   "com.android.settings",          # Bigme Settings (xSettings): all system settings, hosts the Eink center panel, delivers Bigme app updates
@@ -121,11 +175,15 @@ disabled = [
   "com.ebook.imagemanager",        # Bigme gallery (may be what Settings uses to pick sleep-screen images)
   "com.iflytek.speechcloud",       # iFlytek offline text-to-speech (Google TTS is the default engine)
   "com.xrz.voice.text",            # Bigme voice typing; bundled in xSettings
+  # Disabled before this config existed (an earlier debloat); remove to re-enable
+  "com.android.wallpaper",         # wallpaper & style picker
 ]
 
 # ---- Wi-Fi calling (check only) -----------------------------------------------------------
-# The switch lives in the phone's SIM database, which adb can't write; turn it on in Settings.
-# If it's on but not registered (BigInk's status bar icon is crossed out), toggle airplane mode:
-# the carrier can reject registration after a reboot and the modem won't retry until the radio resets.
+# The switch is saved in the SIM database; turn it on in Settings. (The adb shell can also set it:
+# ITelephony.setVoWiFiSettingEnabled = `service call phone 225 i32 <subId> i32 <0|1>` on 3.1.6.)
+# Before first unlock Vodafone rejects registration (SIP 403: MediaTek IMS can't send a location
+# until Google's network location provider starts) and the modem then won't retry on any network.
+# BigInk's icon is crossed out in that state: unlock, then toggle airplane mode on and off.
 [wifi_calling]
 expect_registered = true
