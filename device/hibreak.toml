@@ -120,47 +120,35 @@ bad_versions = ["1.15.6"]
 
 # ---- Bigme per-app e-ink settings (Control Center > Eink center > App optimization) ---------
 # Set directly through Bigme's display policy service (the same one the panel edits); the app is
-# restarted so it picks up the new density.
+# restarted so it picks up the new density. These are Bigme's values, i.e. the `default` Android
+# Auto profile; the car profiles override them under [android_auto.car] (see the end of the file).
 [defaults.bigme_display."com.google.android.projection.gearhead"]
-dpi = 110                 # Bigme's own profile for Android Auto (as shipped)
+dpi = 300                 # Bigme shipped 110; 300 = the phone's own density
 bleach = true             # e-ink bleaching (appBleachMode=1)
 text_enhancement = true
 text_enhance = 80         # e-ink text shader strength
 
-[bigme_display."com.google.android.projection.gearhead"]
-dpi = 240                  # = the car screen's density. Bigme's framework forces ONE density on
-                           # every display an app draws on (ResourcesImpl.updateConfiguration; only
-                           # WeChat is exempt), car screens included; "no override" still forces the
-                           # phone's 300. At 300 Spotify's template screens were drawn too large for
-                           # the 240-dpi car display. Cost: Android Auto's phone settings screen
-                           # renders at 240. Another car may ask for a different density.
+[android_auto.car."com.google.android.projection.gearhead"]
 bleach = false             # e-ink colour processing has no place on a colour car screen
 text_enhancement = false   # thick black text on the car screen
 text_enhance = 0           # see the note below
 
-# Apps that draw their own screens on the car display need the car's density too (Bigme forces
-# one density per app): Google Maps draws the map on its own virtual display (at 300 its touch
-# targets didn't line up, nothing was clickable), the Google app and Gemini draw the Assistant.
-# Cost: they render smaller on the phone. Default 300 = no Bigme policy (the phone's density).
 [defaults.bigme_display."com.google.android.apps.maps"]
 dpi = 300
 text_enhance = 70
-[bigme_display."com.google.android.apps.maps"]
-dpi = 240
+[android_auto.car."com.google.android.apps.maps"]
 text_enhance = 0
 
 [defaults.bigme_display."com.google.android.googlequicksearchbox"]
 dpi = 300
 text_enhance = 70
-[bigme_display."com.google.android.googlequicksearchbox"]
-dpi = 240
+[android_auto.car."com.google.android.googlequicksearchbox"]
 text_enhance = 0
 
 [defaults.bigme_display."com.google.android.apps.bard"]
 dpi = 300
 text_enhance = 70
-[bigme_display."com.google.android.apps.bard"]
-dpi = 240
+[android_auto.car."com.google.android.apps.bard"]
 text_enhance = 0
 
 # Bigme's e-ink text shader (appTextEnhance) is pushed globally from whichever app is in front,
@@ -170,22 +158,22 @@ text_enhance = 0
 # (70 when the app has no policy).
 [defaults.bigme_display."com.spotify.music"]
 text_enhance = 70
-[bigme_display."com.spotify.music"]
+[android_auto.car."com.spotify.music"]
 text_enhance = 0
 
 [defaults.bigme_display."com.google.android.gms"]
 text_enhance = 40
-[bigme_display."com.google.android.gms"]
+[android_auto.car."com.google.android.gms"]
 text_enhance = 0
 
 [defaults.bigme_display."com.google.android.apps.googleassistant"]
 text_enhance = 70
-[bigme_display."com.google.android.apps.googleassistant"]
+[android_auto.car."com.google.android.apps.googleassistant"]
 text_enhance = 0
 
 [defaults.bigme_display."com.google.android.as"]
 text_enhance = 70
-[bigme_display."com.google.android.as"]
+[android_auto.car."com.google.android.as"]
 text_enhance = 0
 
 # ---- Bigme / OEM apps ---------------------------------------------------------------------
@@ -257,7 +245,7 @@ refresh_mode = 178         # Normal
 anti_flicker = true
 auto_clean = true
 text_enhance = 70
-[bigme_display."com.xrz.standby"]
+[android_auto.car."com.xrz.standby"]
 color_mode = 4             # Custom
 refresh_mode = -2147483471 # HD256
 text_enhance = 0
@@ -266,5 +254,32 @@ text_enhance = 0
 # this phone uses Bigme's dialer, which is the DIALER role holder.
 [defaults.bigme_display."com.android.dialer"]
 text_enhance = 50
-[bigme_display."com.android.dialer"]
+[android_auto.car."com.android.dialer"]
 text_enhance = 0
+
+# ---- Android Auto profile ------------------------------------------------------------------
+# Profiles: `default` = Bigme's values above (phone use). Each car = every [android_auto.car]
+# setting below plus that car's density for `dpi_apps`. Switched on the phone from BigInk's
+# "Android Auto" quick-settings tile (`apply` copies the profiles to BigInk), or here with
+# `device/phone apply --aa NAME`. `check` accepts any profile and reports which one is on; it's
+# a DIFF only when the phone matches none of them. Switch before plugging in: the density is read
+# when the car display is created. Every car setting needs a default under [defaults].
+#
+# Density: each head unit asks for its own and Android Auto misbehaves if the phone doesn't match
+# ("Virtual display does not have the correct DPI (expected: 213, got 240)", logcat
+# GH.DisplayLayout). Bigme forces ONE density per app on every display it draws on, car screens
+# included (ResourcesImpl.updateConfiguration; only WeChat is exempt). So these apps get the
+# car's: Android Auto, Google Maps (draws the map on its own virtual display; at the wrong
+# density touches miss), the Google app and Gemini (draw the Assistant).
+[android_auto]
+dpi_apps = [
+  "com.google.android.projection.gearhead",
+  "com.google.android.apps.maps",
+  "com.google.android.googlequicksearchbox",
+  "com.google.android.apps.bard",
+]
+bigink = "app.bigink.debug"   # BigInk build that gets the profiles (run-as needs a debug build)
+
+[android_auto.cars]   # name = the head unit's dpi
+q5 = 213     # Audi Q5: 1412x654 head unit
+a180 = 240   # Mercedes A180: 1280x720 head unit

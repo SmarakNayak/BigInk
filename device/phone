@@ -4,6 +4,7 @@
 
     device/phone [check]      report where the phone differs from hibreak.toml (default)
     device/phone apply        fix the differences
+    device/phone apply --aa q5   ... and switch the Android Auto profile (default, or a car)
 
 Every rule reads the phone's current state first and only changes what differs, so it is safe to
 run repeatedly (after a reset, an OTA, or an app update that undid something).
@@ -355,9 +356,9 @@ def _flatten(table: dict) -> dict[tuple[str, str], str]:
     return out
 
 
-def managed_values(cfg: dict) -> list[tuple[str, tuple[str, str], str, bool]]:
+def managed_values(cfg: dict, exclude: frozenset = frozenset()) -> list[tuple[str, tuple[str, str], str, bool]]:
     """[(kind, (ns_or_pkg, name), target value, is_override)]. Raises ConfigError if an override
-    has no default."""
+    has no default. `exclude`: (kind, key) pairs managed elsewhere (the Android Auto profile)."""
     defaults_cfg = cfg.get("defaults", {})
     values, missing = [], []
     for kind in KINDS:
@@ -365,15 +366,17 @@ def managed_values(cfg: dict) -> list[tuple[str, tuple[str, str], str, bool]]:
         overrides = _flatten(cfg.get(kind, {}))
         missing += [f"[{kind}] {a} {b}" for (a, b) in overrides if (a, b) not in defaults]
         for key, default in defaults.items():
+            if (kind, key) in exclude:
+                continue
             values.append((kind, key, overrides.get(key, default), key in overrides))
     if missing:
         raise ConfigError("these values have no default under [defaults...]:\n  " + "\n  ".join(missing))
     return values
 
 
-def managed_rules(adb: Adb, cfg: dict) -> list[Rule]:
+def managed_rules(adb: Adb, cfg: dict, exclude: frozenset = frozenset()) -> list[Rule]:
     rules = []
-    for kind, (outer, name), target, is_override in managed_values(cfg):
+    for kind, (outer, name), target, is_override in managed_values(cfg, exclude):
         k = KINDS[kind]
         parts = [outer, name]
 
@@ -387,6 +390,110 @@ def managed_rules(adb: Adb, cfg: dict) -> list[Rule]:
         rules.append(Rule(f"{kind}: {outer} {name} = {target}{src}", check,
                           lambda k=k, parts=parts, target=target: k.write(adb, parts, target)))
     return rules
+
+
+# ---- Android Auto profile: Bigme defaults, or a car's settings + density ----------------------
+
+AA_DEFAULT = "default"
+BIGINK_PROFILES = "files/android_auto_profiles.json"   # in BigInk's data dir; read by its QS tile
+
+
+def aa_profiles(cfg: dict) -> dict[str, dict[tuple[str, str], str]]:
+    """{profile: {(pkg, field): value}}, every profile covering the same keys. `default` = the
+    [defaults.bigme_display] values; each car = [android_auto.car] + its dpi for dpi_apps."""
+    aa = cfg.get("android_auto")
+    if not aa:
+        return {}
+    defaults = _flatten(cfg.get("defaults", {}).get("bigme_display", {}))
+    car = _flatten(aa.get("car", {}))
+    dpi_apps = list(aa.get("dpi_apps", []))
+    cars = aa.get("cars", {})
+    if not cars:
+        raise ConfigError("[android_auto] needs [android_auto.cars] (name = dpi)")
+    if AA_DEFAULT in cars:
+        raise ConfigError(f"[android_auto.cars] can't be called `{AA_DEFAULT}` (that's Bigme's values)")
+    keys = list(car) + [(a, "dpi") for a in dpi_apps if (a, "dpi") not in car]
+    if any((a, "dpi") in car for a in dpi_apps):
+        raise ConfigError("[android_auto.car] sets dpi for a dpi_app; that comes from [android_auto.cars]")
+    bad = [f"{a} {b}" for a, b in keys if b not in DISPLAY_FIELDS]
+    if bad:
+        raise ConfigError("[android_auto.car] only takes bigme_display fields: " + ", ".join(bad))
+    missing = [f"{a} {b}" for a, b in keys if (a, b) not in defaults]
+    if missing:
+        raise ConfigError("Android Auto settings with no [defaults.bigme_display] value:\n  " + "\n  ".join(missing))
+    profiles = {AA_DEFAULT: {k: defaults[k] for k in keys}}
+    for name, dpi in cars.items():
+        t = dict(car)
+        t.update({(a, "dpi"): str(int(dpi)) for a in dpi_apps})
+        profiles[name] = t
+    return profiles
+
+
+def aa_detect(adb: Adb, profiles: dict) -> tuple[Optional[str], str]:
+    """(profile the phone is in, or None; the closest profile). Read from the phone, not stored."""
+    keys = list(next(iter(profiles.values())))
+    cur = {k: _display_read(adb, list(k)) for k in keys}
+    def misses(t):
+        return sum(1 for k, v in t.items() if cur[k] is not NOT_INSTALLED and cur[k] != v)
+    scored = sorted(profiles, key=lambda n: (misses(profiles[n]), n != AA_DEFAULT))
+    best = scored[0]
+    return (best if misses(profiles[best]) == 0 else None), best
+
+
+def aa_rules(adb: Adb, cfg: dict, profiles: dict, choice: Optional[str]) -> list[Rule]:
+    if not profiles:
+        return []
+    if choice is not None and choice not in profiles:
+        raise ConfigError(f"--aa {choice}: no such profile (have: {', '.join(profiles)})")
+    if choice is None:
+        on, closest = aa_detect(adb, profiles)
+        choice = on or closest
+        how = "on" if on else "closest match; phone matches no profile"
+    else:
+        how = "chosen"
+    print(f"Android Auto profile: {choice} ({how})")
+    rules = []
+    for (pkg, fld), target in profiles[choice].items():
+        parts = [pkg, fld]
+
+        def check(parts=parts, target=target):
+            cur = _display_read(adb, parts)
+            if cur is NOT_INSTALLED:
+                return None, "not installed"
+            return cur == target, str(cur)
+
+        rules.append(Rule(f"android auto ({choice}): {pkg} {fld} = {target}", check,
+                          lambda parts=parts, target=target: _display_write(adb, parts, target)))
+    rules.append(bigink_profiles_rule(adb, cfg, profiles))
+    return rules
+
+
+def bigink_profiles_rule(adb: Adb, cfg: dict, profiles: dict) -> Rule:
+    """Copy the profiles to BigInk (its "Android Auto" tile switches them on the phone): for each
+    profile its dpi and the raw service calls [pkg, transaction, value]."""
+    pkg = cfg["android_auto"].get("bigink", "app.bigink.debug")
+    dpi_app = (cfg["android_auto"].get("dpi_apps") or [None])[0]
+    want = {"profiles": [
+        {"name": name,
+         "dpi": int(t[(dpi_app, "dpi")]) if (dpi_app, "dpi") in t else None,
+         "set": [[a, DISPLAY_FIELDS[f][1], int(v)] for (a, f), v in t.items()]}
+        for name, t in profiles.items()]}
+
+    def check():
+        if not adb.installed(pkg):
+            return None, f"{pkg} not installed"
+        raw = adb.sh(f"run-as {pkg} cat {BIGINK_PROFILES} 2>/dev/null")
+        try:
+            have = json.loads(raw)
+        except ValueError:
+            return False, "missing"
+        return have == want, ", ".join(p["name"] for p in have.get("profiles", [])) or "empty"
+
+    def write():
+        b64 = base64.b64encode(json.dumps(want).encode()).decode()
+        adb.run(f"run-as {pkg} sh -c 'mkdir -p files && echo {b64} | base64 -d > {BIGINK_PROFILES}'")
+
+    return Rule(f"BigInk Android Auto profiles ({', '.join(profiles)})", check, write)
 
 
 # ---- packages: Android default per package, plus the disabled list ------------------------
@@ -495,8 +602,10 @@ def wifi_calling_rule(adb: Adb, cfg: dict) -> Rule:
 
 # ---- main ----------------------------------------------------------------------------------
 
-def build_rules(adb: Adb, cfg: dict) -> list[Rule]:
+def build_rules(adb: Adb, cfg: dict, aa_choice: Optional[str] = None) -> list[Rule]:
     rules: list[Rule] = []
+    profiles = aa_profiles(cfg)
+    aa_keys = frozenset(("bigme_display", k) for k in next(iter(profiles.values()), {}))
     if "background" in cfg:
         rules.append(background_rule(adb, cfg["background"]))
     if "launcher" in cfg:
@@ -505,7 +614,8 @@ def build_rules(adb: Adb, cfg: dict) -> list[Rule]:
         rules.append(accessibility_rule(adb, cfg))
     if "notifications" in cfg:
         rules.append(notification_listeners_rule(adb, cfg))
-    rules += managed_rules(adb, cfg)
+    rules += managed_rules(adb, cfg, aa_keys)
+    rules += aa_rules(adb, cfg, profiles, aa_choice)
     if "packages" in cfg:
         rules.append(packages_rule(adb, cfg["packages"]))
     if "standby" in cfg:
@@ -520,6 +630,7 @@ def main() -> int:
     ap.add_argument("mode", nargs="?", choices=["check", "apply"], default="check")
     ap.add_argument("--config", type=Path, default=HERE / "hibreak.toml")
     ap.add_argument("-v", "--verbose", action="store_true", help="also list rules that already match")
+    ap.add_argument("--aa", metavar="PROFILE", help="Android Auto profile to check/apply (default: the one the phone is in)")
     args = ap.parse_args()
 
     cfg = tomllib.loads(args.config.read_text())
@@ -530,7 +641,7 @@ def main() -> int:
 
     applying = args.mode == "apply"
     try:
-        rules = build_rules(adb, cfg)
+        rules = build_rules(adb, cfg, args.aa)
     except ConfigError as e:
         print(f"Config error in {args.config.name}: {e}", file=sys.stderr)
         return 2

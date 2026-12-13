@@ -115,6 +115,7 @@ import com.github.gezimos.inkos.data.Constants.Action
 import com.github.gezimos.inkos.data.Constants.AppDrawerFlag
 import com.github.gezimos.inkos.data.Constants.Theme.Dark
 import com.github.gezimos.inkos.data.Prefs
+import com.github.gezimos.inkos.helper.AndroidAutoProfiles
 import com.github.gezimos.inkos.helper.AppLocale
 import com.github.gezimos.inkos.helper.CalendarEventsHelper
 import com.github.gezimos.inkos.helper.EinkCapabilities
@@ -1027,6 +1028,35 @@ class SettingsFragment : Fragment() {
         val supportsFullRefresh = remember { EinkCapabilities.supportsSystemFullRefresh }
         val supportsPageTurnAnimation = remember { EinkCapabilities.supportsPageTurnAnimation }
         val supportsSmartRefreshMode = remember { EinkCapabilities.supportsSmartRefreshMode }
+        // Android Auto profile (Bigme): only shown once device/phone has copied the profiles over.
+        val aaProfiles = remember { AndroidAutoProfiles.load(requireContext()) }
+        val aaScope = rememberCoroutineScope()
+        var aaCurrent by remember { mutableStateOf<Pair<AndroidAutoProfiles.Profile, Boolean>?>(null) }
+        if (aaProfiles != null) {
+            LaunchedEffect(Unit) {
+                aaCurrent = withContext(Dispatchers.IO) { AndroidAutoProfiles.detect(aaProfiles) }
+            }
+        }
+            if (aaProfiles != null) {
+                SettingsTitle(text = "Android Auto", fontSize = titleFontSize)
+                SettingsSelect(
+                    title = "Android Auto profile",
+                    // " *": the phone matches no profile exactly (shows the closest)
+                    option = aaCurrent?.let { (p, exact) -> p.label + if (exact) "" else " *" } ?: "…",
+                    fontSize = titleFontSize,
+                    description = "Car screen density and e-ink settings. Tap to switch; do it before plugging in.",
+                    onClick = {
+                        val cur = aaCurrent?.first ?: return@SettingsSelect
+                        val next = aaProfiles[(aaProfiles.indexOf(cur) + 1) % aaProfiles.size]
+                        aaScope.launch {
+                            aaCurrent = withContext(Dispatchers.IO) {
+                                AndroidAutoProfiles.apply(next)
+                                AndroidAutoProfiles.detect(aaProfiles)
+                            }
+                        }
+                    }
+                )
+            }
             if (isMuditaDevice) {
                 SettingsTitle(text = stringResource(R.string.eink_auto_mode), fontSize = titleFontSize)
                 SettingsSelect(
