@@ -23,7 +23,19 @@ restricted = []
 package = "app.bigink.debug"
 home = true
 accessibility_services = ["app.bigink.debug/com.github.gezimos.inkos.services.ActionService"]
-notification_listeners = ["app.bigink.debug/com.github.gezimos.inkos.services.NotificationService"]
+
+# ---- Notification access (enabled_notification_listeners) ---------------------------------
+# Every app that should read notifications must be listed. com.xrz.standby MUST be in the list:
+# at every start standby checks whether the list mentions it and, if not, REPLACES the whole
+# list with only its own listener (Settings.Secure.putString in com.xrz.util.Utilities
+# .enableNotificationService, standby 1.15.18), wiping BigInk and Android Auto.
+[notifications]
+listeners = [
+  "com.xrz.standby/com.xrz.settings.notify.MyNotifyService",   # Bigme sleep screen; listed so standby stops wiping the list
+  "app.bigink.debug/com.github.gezimos.inkos.services.NotificationService",  # BigInk notification tray, widget and badges
+  "com.google.android.projection.gearhead/com.google.android.gearhead.notifications.SharedNotificationListenerManager$ListenerService",  # Android Auto: notifications on the car screen
+  "com.android.settings/com.xrz.settings.notification.NotificationServer",   # Bigme Settings' own listener (was enabled by default)
+]
 
 [permissions]
 "app.bigink.debug" = ["android.permission.READ_PHONE_STATE"]

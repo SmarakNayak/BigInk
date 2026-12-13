@@ -151,13 +151,19 @@ def launcher_rules(adb: Adb, cfg: dict) -> list[Rule]:
 
         rules.append(Rule("accessibility services", check_a11y, apply_a11y))
 
-    for comp in cfg.get("notification_listeners", []):
+    return rules
+
+
+def notification_listener_rules(adb: Adb, listeners: list[str]) -> list[Rule]:
+    """Each listed notification listener must be allowed (enabled_notification_listeners)."""
+    rules = []
+    for comp in listeners:
         def check_nl(comp=comp):
             v = adb.sh("settings get secure enabled_notification_listeners")
             ok = comp in v.strip().split(":")
             return ok, "allowed" if ok else "not allowed"
-        rules.append(Rule(f"notification access: {comp.split('/')[-1]}", check_nl,
-                          lambda comp=comp: adb.run(f"cmd notification allow_listener {comp}")))
+        rules.append(Rule(f"notification access: {comp}", check_nl,
+                          lambda comp=comp: adb.run(f"cmd notification allow_listener {shlex.quote(comp)}")))
     return rules
 
 
@@ -337,6 +343,7 @@ def build_rules(adb: Adb, cfg: dict) -> list[Rule]:
         rules.append(background_rule(adb, cfg["background"]))
     if "launcher" in cfg:
         rules += launcher_rules(adb, cfg["launcher"])
+    rules += notification_listener_rules(adb, cfg.get("notifications", {}).get("listeners", []))
     rules += permission_rules(adb, cfg.get("permissions", {}))
     rules += appops_rules(adb, cfg.get("appops", {}))
     rules += settings_rules(adb, cfg.get("settings", {}))
@@ -364,36 +371,48 @@ def main() -> int:
 
     rules = build_rules(adb, cfg)
     applying = args.mode == "apply"
-    remaining = 0
 
-    for r in rules:
-        try:
-            ok, detail = r.check()
-        except Exception as e:  # noqa: BLE001 - report and keep going
-            ok, detail = None, f"check failed: {e}"
+    def run_pass() -> tuple[int, int]:
+        remaining = fixed = 0
+        for r in rules:
+            try:
+                ok, detail = r.check()
+            except Exception as e:  # noqa: BLE001 - report and keep going
+                ok, detail = None, f"check failed: {e}"
 
-        if ok:
-            print(f"  ok     {r.name}  ({detail})")
-            continue
-        if ok is None:
-            print(f"  skip   {r.name}  ({detail})")
-            continue
-        if not applying or r.apply is None:
-            print(f"  DIFF   {r.name}  ({detail})")
-            remaining += 1
-            continue
-        try:
-            r.apply()
-            time.sleep(1)  # some settings (e.g. notification listeners) are saved asynchronously
-            ok2, detail2 = r.check()
-            if ok2:
-                print(f"  fixed  {r.name}  ({detail} -> {detail2})")
-            else:
-                print(f"  FAIL   {r.name}  (still {detail2})")
+            if ok:
+                print(f"  ok     {r.name}  ({detail})")
+                continue
+            if ok is None:
+                print(f"  skip   {r.name}  ({detail})")
+                continue
+            if not applying or r.apply is None:
+                print(f"  DIFF   {r.name}  ({detail})")
                 remaining += 1
-        except Exception as e:  # noqa: BLE001
-            print(f"  FAIL   {r.name}  ({e})")
-            remaining += 1
+                continue
+            try:
+                r.apply()
+                time.sleep(1)  # some settings (e.g. notification listeners) are saved asynchronously
+                ok2, detail2 = r.check()
+                if ok2:
+                    print(f"  fixed  {r.name}  ({detail} -> {detail2})")
+                    fixed += 1
+                else:
+                    print(f"  FAIL   {r.name}  (still {detail2})")
+                    remaining += 1
+            except Exception as e:  # noqa: BLE001
+                print(f"  FAIL   {r.name}  ({e})")
+                remaining += 1
+        return remaining, fixed
+
+    # One fix can undo a rule that already passed (e.g. allowing a notification listener makes
+    # Android rewrite the whole list), so after fixing anything re-run until a pass changes nothing.
+    remaining, fixed = run_pass()
+    passes = 1
+    while applying and fixed and passes < 3:
+        passes += 1
+        print(f"\n  re-checking (pass {passes}) after {fixed} fix(es)")
+        remaining, fixed = run_pass()
 
     if remaining:
         print(f"\n{remaining} difference(s) remain." + ("" if applying else " Run `device/phone apply` to fix."))
