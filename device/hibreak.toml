@@ -68,6 +68,29 @@ remove = []
 "com.google.android.apps.authenticator2" = "Google Authenticator"
 "com.azure.authenticator" = "Microsoft Authenticator"
 
+# ---- BigInk home & gestures -----------------------------------------------------------------
+# Scalar keys in BigInk's SharedPreferences (com.github.gezimos.inkos.xml). Defaults match
+# Prefs.kt when a key is unset; changing these in the app is undone by `apply`.
+# Note: Bigme's hardware side buttons and bottom-right swipe up live in com.android.settings's
+# private MMKV behind XrzSetProvider (not writable from adb shell) and are set in Bigme Settings:
+#   Top side button    -> Double press: Screenshot
+#   Bottom side button -> Single press: Full Refresh | Double press: Open App -> BigInk (Previous App)
+#   Bottom-right swipe -> Home
+[defaults.bigink_prefs]
+HOME_APPS_NUM = 12
+BOTTOM_WIDGET_TYPE = "quote"
+shortcut_hide_outline = false
+DOUBLE_TAP_ACTION = "EinkRefresh"
+SWIPE_DOWN_ACTION = "OpenSimpleTray"
+EDGE_SWIPE_BACK_ENABLED = true
+
+[bigink_prefs]
+HOME_APPS_NUM = 0              # clean minimalist home; apps live in the 5-icon dock + drawer
+BOTTOM_WIDGET_TYPE = "dock"    # 5-icon monochrome dock: Phone, Messages, Chrome, AI folder, Camera
+shortcut_hide_outline = true   # bare monochrome dock icons without boxy outlines
+DOUBLE_TAP_ACTION = "Disabled" # no accidental refresh on home; bottom side button handles refresh
+SWIPE_DOWN_ACTION = "Disabled" # status bar visible on home for native top-left/top-right pulls
+
 # ---- Notification access (enabled_notification_listeners) ---------------------------------
 # An app that is neither in the default set nor in `add` loses notification access on apply. com.xrz.standby MUST be in the list:
 # at every start standby checks whether the list mentions it and, if not, REPLACES the whole

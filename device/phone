@@ -549,6 +549,34 @@ class BigInkPrefs:
         node = self.load().find(f"string[@name='app_alias_{pkg}']")
         return "unset" if node is None or not node.text else node.text
 
+    def pref(self, key: str, default):
+        """Read a typed BigInk SharedPreferences entry; if absent, BigInk uses `default`."""
+        root = self.load()
+        if isinstance(default, bool):
+            node = root.find(f"boolean[@name='{key}']")
+            return default if node is None else (node.get("value") == "true")
+        if isinstance(default, int):
+            node = root.find(f"int[@name='{key}']")
+            return default if node is None else int(node.get("value", default))
+        node = root.find(f"string[@name='{key}']")
+        return default if node is None or node.text is None else node.text
+
+    def set_pref(self, key: str, value) -> None:
+        import xml.etree.ElementTree as ET
+
+        def change(root):
+            for tag in ("string", "boolean", "int", "long", "float"):
+                for n in root.findall(f"{tag}[@name='{key}']"):
+                    root.remove(n)
+            if isinstance(value, bool):
+                ET.SubElement(root, "boolean", name=key, value="true" if value else "false")
+            elif isinstance(value, int):
+                ET.SubElement(root, "int", name=key, value=str(value))
+            else:
+                ET.SubElement(root, "string", name=key).text = str(value)
+
+        self.edit(change)
+
     def edit(self, change: Callable) -> None:
         """Stop BigInk, apply change(root) to its prefs, write the file back, start BigInk.
         Force-stop makes Android drop BigInk's accessibility service from the enabled list; the
@@ -620,6 +648,34 @@ def bigink_alias_rules(adb: Adb, cfg: dict) -> list[Rule]:
 
         src = "" if pkg in overrides else " (default)"
         rules.append(Rule(f"BigInk name: {pkg} = {want}{src}", check, apply))
+    return rules
+
+
+def bigink_pref_rules(adb: Adb, cfg: dict) -> list[Rule]:
+    """Scalar BigInk SharedPreferences: [bigink_prefs] key = value, else [defaults.bigink_prefs].
+    Supports string, boolean, and int keys."""
+    pkg = cfg.get("bigink", {}).get("package", "app.bigink.debug")
+    prefs = BigInkPrefs(adb, pkg)
+    defaults = cfg.get("defaults", {}).get("bigink_prefs", {})
+    overrides = cfg.get("bigink_prefs", {})
+    missing = [k for k in overrides if k not in defaults]
+    if missing:
+        raise ConfigError("[bigink_prefs] without a default under [defaults.bigink_prefs]: " + ", ".join(missing))
+    rules = []
+    for key, default in defaults.items():
+        want = overrides.get(key, default)
+        if type(want) is not type(default):
+            raise ConfigError(f"[bigink_prefs] {key}: type {type(want).__name__} != default {type(default).__name__}")
+
+        def check(key=key, default=default, want=want):
+            if not adb.installed(pkg):
+                return None, f"{pkg} not installed"
+            cur = prefs.pref(key, default)
+            return cur == want, str(cur)
+
+        src = "" if key in overrides else " (default)"
+        rules.append(Rule(f"BigInk pref: {key} = {want}{src}", check,
+                          lambda key=key, want=want: prefs.set_pref(key, want)))
     return rules
 
 
@@ -751,6 +807,7 @@ def build_rules(adb: Adb, cfg: dict, aa_choice: Optional[str] = None) -> list[Ru
     if "bigink_hidden" in cfg:
         rules.append(bigink_hidden_rule(adb, cfg))
     rules += bigink_alias_rules(adb, cfg)
+    rules += bigink_pref_rules(adb, cfg)
     if "accessibility" in cfg:
         rules.append(accessibility_rule(adb, cfg))
     if "notifications" in cfg:
