@@ -1351,6 +1351,10 @@ class Prefs(val context: Context) {
         get() = prefs.getBoolean("shortcut_hide_outline", false)
         set(value) = prefs.edit { putBoolean("shortcut_hide_outline", value) }
 
+    var dockAiFolderApps: Set<String>
+        get() = prefs.getStringSet(Constants.PrefKeys.DOCK_AI_FOLDER_APPS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(Constants.PrefKeys.DOCK_AI_FOLDER_APPS, value.toSet()) }
+
     var androidWidgetMarginEnd: Int
         get() = prefs.getInt("ANDROID_WIDGET_MARGIN_END", Constants.DEFAULT_ANDROID_WIDGET_MARGIN)
         set(value) = prefs.edit { putInt("ANDROID_WIDGET_MARGIN_END", value.coerceIn(0, Constants.MAX_ANDROID_WIDGET_MARGIN)) }

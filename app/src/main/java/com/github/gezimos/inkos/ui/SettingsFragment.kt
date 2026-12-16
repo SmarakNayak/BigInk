@@ -1555,14 +1555,14 @@ class SettingsFragment : Fragment() {
             val bottomWidgetLabels = listOf(
                 stringResource(R.string.bottom_widget_disabled), stringResource(R.string.bottom_widget_quote),
                 stringResource(R.string.bottom_widget_events), stringResource(R.string.bottom_widget_android),
-                stringResource(R.string.bottom_widget_shortcuts), stringResource(R.string.bottom_widget_total_usage),
-                stringResource(R.string.bottom_widget_page_dots)
+                stringResource(R.string.bottom_widget_shortcuts), stringResource(R.string.bottom_widget_dock),
+                stringResource(R.string.bottom_widget_total_usage), stringResource(R.string.bottom_widget_page_dots)
             )
             val bottomWidgetValues = listOf(
                 Constants.BottomWidgetType.Disabled.value, Constants.BottomWidgetType.Quote.value,
                 Constants.BottomWidgetType.Events.value, Constants.BottomWidgetType.AndroidWidget.value,
-                Constants.BottomWidgetType.Shortcuts.value, Constants.BottomWidgetType.TotalUsage.value,
-                Constants.BottomWidgetType.PageDots.value
+                Constants.BottomWidgetType.Shortcuts.value, Constants.BottomWidgetType.Dock.value,
+                Constants.BottomWidgetType.TotalUsage.value, Constants.BottomWidgetType.PageDots.value
             )
             val currentBottomWidgetIndex = bottomWidgetValues.indexOf(homeUiState.bottomWidgetType).coerceAtLeast(0)
             SettingsSelect(
@@ -1643,6 +1643,28 @@ class SettingsFragment : Fragment() {
                         else viewModel.setShortcutRightAction(action)
                     }
                 })
+            }
+            if (homeUiState.bottomWidgetType == Constants.BottomWidgetType.Dock.value) {
+                SettingsSelect(
+                    title = stringResource(R.string.dock_ai_folder_edit_title),
+                    option = stringResource(R.string.dock_ai_folder_edit),
+                    fontSize = titleFontSize,
+                    onClick = {
+                        dialogBuilder.showSheet {
+                            com.github.gezimos.inkos.ui.dialogs.AiFolderSheet(
+                                prefs = prefs,
+                                startInEditMode = true,
+                                onDismiss = { dialogBuilder.dismissAll() }
+                            )
+                        }
+                    }
+                )
+                SettingsSwitch(
+                    text = stringResource(R.string.hide_outline),
+                    fontSize = titleFontSize,
+                    defaultState = homeUiState.shortcutHideOutline,
+                    onCheckedChange = { viewModel.setShortcutHideOutline(it) }
+                )
             }
             if (homeUiState.bottomWidgetType == Constants.BottomWidgetType.Events.value) {
                 val calendarDisplayName = when {
@@ -2389,7 +2411,7 @@ class SettingsFragment : Fragment() {
     private fun checkGesturePermission(action: Action) {
         val ctx = context ?: return
         when (action) {
-            Action.LockScreen, Action.ShowRecents, Action.OpenQuickSettings, Action.OpenPowerDialog -> {
+            Action.LockScreen, Action.ShowRecents, Action.PreviousApp, Action.OpenQuickSettings, Action.OpenPowerDialog -> {
                 if (ActionService.instance() == null) {
                     showGesturePermissionSheet(
                         title = getString(R.string.accessibility_permission_title),

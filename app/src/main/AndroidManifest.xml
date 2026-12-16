@@ -75,6 +75,27 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Sole LAUNCHER entry so hardware custom keys (Bigme Custom Key -> Open App ->
+             "Previous App") invoke Previous-App quick toggle directly in BigInk's warm process.
+             Falls back to MainActivity if BigInk is not the default Home launcher. -->
+        <activity
+            android:name="com.github.gezimos.inkos.PreviousAppActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/previous_app_shortcut_label"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=":prevapp"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/inkos_shortcuts" />
+        </activity>
+
         <activity
             android:name="com.github.gezimos.inkos.MainActivity"
             android:configChanges="uiMode"
@@ -88,11 +109,7 @@
 
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/inkos_shortcuts" />
             <property
                 android:name="android.app.home.HANDLE_PRIVATE_PROFILE"
                 android:value="true" />

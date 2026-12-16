@@ -75,6 +75,7 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -504,6 +505,17 @@ fun HomeUI(
                         state = state,
                         onLeftClick = callbacks.onShortcutLeftClick,
                         onRightClick = callbacks.onShortcutRightClick,
+                        onBottomWidgetClick = callbacks.onBottomWidgetClick,
+                        isEditMode = showEditMode,
+                        isFocused = showDpadMode && focusZone == FocusZone.QUOTE,
+                        showTextIslands = state.textIslands
+                    )
+                }
+                Constants.BottomWidgetType.Dock.value -> {
+                    Spacer(modifier = Modifier.height(12.dp.scaled(screenScale)))
+                    DockBlock(
+                        state = state,
+                        onSlotClick = callbacks.onDockSlotClick,
                         onBottomWidgetClick = callbacks.onBottomWidgetClick,
                         isEditMode = showEditMode,
                         isFocused = showDpadMode && focusZone == FocusZone.QUOTE,
@@ -2967,6 +2979,95 @@ private fun ShortcutsBlock(
 }
 
 @Composable
+private fun DockBlock(
+    state: HomeUiRenderState,
+    onSlotClick: (Int) -> Unit,
+    onBottomWidgetClick: () -> Unit,
+    isEditMode: Boolean = false,
+    isFocused: Boolean = false,
+    showTextIslands: Boolean = false
+) {
+    val highlightColor = Theme.colors.text
+    val islandBackgroundColor = if (state.textIslandsInverted) Theme.colors.background else Theme.colors.text
+    val islandTextColor = if (state.textIslandsInverted) Theme.colors.text else Theme.colors.background
+    val focusBackgroundColor = if (showTextIslands) (if (state.textIslandsInverted) Theme.colors.text else Theme.colors.background) else highlightColor
+    val focusTextColor = if (showTextIslands) (if (state.textIslandsInverted) Theme.colors.background else Theme.colors.text) else Theme.colors.background
+    val iconColor = when {
+        isFocused && showTextIslands -> focusTextColor
+        isFocused -> Theme.colors.background
+        showTextIslands -> islandTextColor
+        else -> Color(state.textColor)
+    }
+    val iconButtonSize = (state.quoteSize * 1.35f).coerceIn(30f, 46f).dp
+    val buttonShape = remember(state.textIslandsShape, iconButtonSize) {
+        ShapeHelper.getRoundedCornerShape(
+            textIslandsShape = state.textIslandsShape,
+            pillRadius = iconButtonSize / 2,
+            roundedRadius = 8.dp
+        )
+    }
+    val islandBgModifier = if (isFocused || showTextIslands) {
+        val bgColor = when {
+            isFocused && showTextIslands -> focusBackgroundColor
+            isFocused -> highlightColor
+            else -> islandBackgroundColor
+        }
+        Modifier.background(bgColor, buttonShape).padding(4.dp)
+    } else {
+        Modifier
+    }
+
+    val slotSpecs: List<Triple<ImageVector?, Int?, Int>> = listOf(
+        Triple(Icons.Rounded.Phone, null, R.string.dock_slot_phone),
+        Triple(Icons.AutoMirrored.Rounded.Chat, null, R.string.dock_slot_messages),
+        Triple(null, R.drawable.ic_chrome, R.string.dock_slot_browser),
+        Triple(Icons.Rounded.SmartToy, null, R.string.dock_slot_ai),
+        Triple(Icons.Rounded.CameraAlt, null, R.string.dock_slot_camera),
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isEditMode) Modifier.clickableNoRipple(onBottomWidgetClick) else Modifier),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        slotSpecs.forEachIndexed { index, (vectorIcon, drawableRes, labelRes) ->
+            Box(
+                modifier = Modifier
+                    .then(islandBgModifier)
+                    .size(iconButtonSize)
+                    .then(
+                        if (state.shortcutHideOutline) Modifier
+                        else if (isFocused || showTextIslands) Modifier.border(1.5.dp, iconColor, buttonShape)
+                        else Modifier.background(Theme.colors.background, buttonShape).border(1.5.dp, iconColor, buttonShape)
+                    )
+                    .clip(buttonShape)
+                    .then(if (isEditMode) Modifier else Modifier.clickableNoRipple { onSlotClick(index) }),
+                contentAlignment = Alignment.Center
+            ) {
+                val iconMod = Modifier.size(if (state.shortcutHideOutline) iconButtonSize * 0.82f else iconButtonSize * 0.58f)
+                if (vectorIcon != null) {
+                    Icon(
+                        imageVector = vectorIcon,
+                        contentDescription = stringResource(labelRes),
+                        tint = iconColor,
+                        modifier = iconMod
+                    )
+                } else if (drawableRes != null) {
+                    Icon(
+                        painter = painterResource(drawableRes),
+                        contentDescription = stringResource(labelRes),
+                        tint = iconColor,
+                        modifier = iconMod
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PageDotsBlock(
     state: HomeUiRenderState,
     onClick: () -> Unit,
@@ -4523,6 +4624,7 @@ data class HomeUiCallbacks(
     val onEventsLastClick: () -> Unit = {},
     val onShortcutLeftClick: () -> Unit = {},
     val onShortcutRightClick: () -> Unit = {},
+    val onDockSlotClick: (Int) -> Unit = {},
     val onMediaAction: (HomeMediaAction) -> Unit,
     val onSwipeLeft: () -> Unit,
     val onSwipeRight: () -> Unit,

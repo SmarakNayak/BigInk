@@ -184,6 +184,7 @@ object EditModeHelper {
         if (!result.contains(Constants.Action.ExitLauncher)) result.add(Constants.Action.ExitLauncher)
         if (!result.contains(Constants.Action.LockScreen)) result.add(Constants.Action.LockScreen)
         if (!result.contains(Constants.Action.ShowRecents)) result.add(Constants.Action.ShowRecents)
+        if (!result.contains(Constants.Action.PreviousApp)) result.add(Constants.Action.PreviousApp)
         if (!result.contains(Constants.Action.OpenQuickSettings)) result.add(Constants.Action.OpenQuickSettings)
         if (!result.contains(Constants.Action.OpenPowerDialog)) result.add(Constants.Action.OpenPowerDialog)
         return result
@@ -716,6 +717,7 @@ fun showDateSettings(context: Context, fragment: Fragment, prefs: Prefs, initial
             context.getString(R.string.bottom_widget_events),
             context.getString(R.string.bottom_widget_android),
             context.getString(R.string.bottom_widget_shortcuts),
+            context.getString(R.string.bottom_widget_dock),
             context.getString(R.string.bottom_widget_total_usage),
             context.getString(R.string.bottom_widget_page_dots)
         )
@@ -725,6 +727,7 @@ fun showDateSettings(context: Context, fragment: Fragment, prefs: Prefs, initial
             Constants.BottomWidgetType.Events.value,
             Constants.BottomWidgetType.AndroidWidget.value,
             Constants.BottomWidgetType.Shortcuts.value,
+            Constants.BottomWidgetType.Dock.value,
             Constants.BottomWidgetType.TotalUsage.value,
             Constants.BottomWidgetType.PageDots.value
         )
@@ -969,6 +972,21 @@ fun showDateSettings(context: Context, fragment: Fragment, prefs: Prefs, initial
                                     vm.setShortcutHideOutline(checked)
                                 }
                             }
+                            Constants.BottomWidgetType.Dock.value -> {
+                                SettingRow(label = stringResource(R.string.dock_ai_folder_edit_title), value = "") {
+                                    currentSheet?.dismiss()
+                                    dialogManager.showSheet {
+                                        com.github.gezimos.inkos.ui.dialogs.AiFolderSheet(
+                                            prefs = prefs,
+                                            startInEditMode = true,
+                                            onDismiss = { dialogManager.dismissAll() }
+                                        )
+                                    }
+                                }
+                                ToggleRow(stringResource(R.string.hide_outline), uiState.shortcutHideOutline) { checked ->
+                                    vm.setShortcutHideOutline(checked)
+                                }
+                            }
                             else -> {}
                         }
                     }
@@ -1000,7 +1018,8 @@ fun showDateSettings(context: Context, fragment: Fragment, prefs: Prefs, initial
                                     showFontPickerDialog(context = context, dialogManager = dialogManager, vm = vm, prefs = prefs, titleResId = R.string.quote_font, fontContextKey = "quote", getCurrentFont = { prefs.quoteFont }, setFont = { vm.setQuoteFont(it) }, onUpdate = onUpdate)
                                 }
                             }
-                            Constants.BottomWidgetType.Shortcuts.value -> {
+                            Constants.BottomWidgetType.Shortcuts.value,
+                            Constants.BottomWidgetType.Dock.value -> {
                                 SettingRow(label = stringResource(R.string.icon_size), value = "${uiState.quoteSize}") {
                                     currentSheet?.dismiss()
                                     dialogManager.showSliderDialog(context = context, title = context.getString(R.string.icon_size), minValue = 10, maxValue = 100, currentValue = uiState.quoteSize, liveUpdate = true) {

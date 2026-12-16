@@ -137,6 +137,9 @@ object GestureHelper {
                     try { initActionService(context)?.showRecents() } catch (_: Exception) {}
                 }
             }
+            Action.PreviousApp -> {
+                try { initActionService(context)?.switchToPreviousApp() } catch (_: Exception) {}
+            }
             Action.OpenQuickSettings -> {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                     try { initActionService(context)?.openQuickSettings() } catch (_: Exception) {}

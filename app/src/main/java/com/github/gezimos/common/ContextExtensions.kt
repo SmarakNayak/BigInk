@@ -137,6 +137,39 @@ fun Context.openCameraApp() {
     CrashHandler.logUserAction("Camera App Launched")
 }
 
+fun Context.openMessagesApp() {
+    try {
+        val defaultSmsPkg = android.provider.Telephony.Sms.getDefaultSmsPackage(this)
+        val launchIntent = defaultSmsPkg?.let { packageManager.getLaunchIntentForPackage(it) }
+            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launchIntent)
+    } catch (e: java.lang.Exception) {
+        d("openMessagesApp", e.toString())
+    }
+    CrashHandler.logUserAction("Messages App Launched")
+}
+
+fun Context.openBrowserApp() {
+    try {
+        val selectorIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_APP_BROWSER)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val resolved = packageManager.resolveActivity(selectorIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        val pkg = resolved?.activityInfo?.packageName
+        val launchIntent = when {
+            !pkg.isNullOrBlank() && pkg != "android" -> packageManager.getLaunchIntentForPackage(pkg) ?: selectorIntent
+            else -> packageManager.getLaunchIntentForPackage("com.android.chrome") ?: selectorIntent
+        }
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launchIntent)
+    } catch (e: java.lang.Exception) {
+        d("openBrowserApp", e.toString())
+    }
+    CrashHandler.logUserAction("Browser App Launched")
+}
+
 fun Context.openBatteryManager() {
     try {
         val intent = Intent(Intent.ACTION_POWER_USAGE_SUMMARY)

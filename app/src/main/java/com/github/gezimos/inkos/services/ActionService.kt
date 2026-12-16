@@ -3,6 +3,8 @@ package com.github.gezimos.inkos.services
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -11,6 +13,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -21,10 +24,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.InputMethodManager
 import androidx.annotation.RequiresApi
 import com.github.gezimos.common.CrashHandler
 import com.github.gezimos.inkos.data.Prefs
 import com.github.gezimos.inkos.helper.AppLocale
+import com.github.gezimos.inkos.helper.PreviousAppTracker
 import com.github.gezimos.inkos.helper.utils.VibrationHelper
 import java.lang.ref.WeakReference
 import kotlin.math.abs
@@ -35,6 +40,8 @@ class ActionService : AccessibilityService() {
     private var leftEdgeView: View? = null
     private var rightEdgeView: View? = null
     private var lastBackTimeMs: Long = 0L
+    private var lastPrevAppSwitchMs: Long = 0L
+    private val previousAppTracker = PreviousAppTracker()
     @Volatile private var isConnected: Boolean = false
     private var wfcIndicator: WfcStatusIndicator? = null
     private var appBlocker: AppBlockerController? = null
@@ -473,6 +480,100 @@ class ActionService : AccessibilityService() {
         return performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
     }
 
+    /**
+     * Instantly switches between the current foreground app and the previous user app (A <-> B)
+     * without flashing the Android Recents overview screen. From Home, re-enters the last app.
+     */
+    fun switchToPreviousApp(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPrevAppSwitchMs < PREV_APP_DEBOUNCE_MS) return false
+
+        if (previousAppTracker.resolveToggleTarget() == null) {
+            seedPreviousAppFromUsageStats()
+        }
+        val targetPkg = previousAppTracker.resolveToggleTarget() ?: return false
+        val launchIntent = packageManager.getLaunchIntentForPackage(targetPkg) ?: return false
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION
+        )
+        return try {
+            lastPrevAppSwitchMs = now
+            triggerEdgeHaptic()
+            startActivity(launchIntent)
+            Log.i(TAG, "Previous-app toggle -> $targetPkg")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to switch to previous app $targetPkg", e)
+            false
+        }
+    }
+
+    private fun enabledImePackages(): Set<String> = try {
+        val imm = getSystemService(InputMethodManager::class.java)
+        imm?.enabledInputMethodList?.map { it.packageName }?.toSet() ?: emptySet()
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    private fun isLaunchableUserApp(pkg: String): Boolean = try {
+        packageManager.getLaunchIntentForPackage(pkg) != null
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun trackWindowChangeForPreviousApp(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        val cls = event.className?.toString() ?: ""
+        if (pkg == applicationContext.packageName) {
+            // Never let our invisible PreviousAppActivity trampoline look like "Home"
+            if (cls.endsWith("PreviousAppActivity")) return
+            previousAppTracker.onForegroundAppChanged(pkg, isHome = true, isIgnored = false)
+            return
+        }
+        val imes = enabledImePackages()
+        val ignored = PreviousAppTracker.isSystemOrTransient(pkg, imes) || !isLaunchableUserApp(pkg)
+        previousAppTracker.onForegroundAppChanged(pkg, isHome = false, isIgnored = ignored)
+    }
+
+    private fun seedPreviousAppFromUsageStats() {
+        try {
+            val usm = getSystemService(UsageStatsManager::class.java) ?: return
+            val end = System.currentTimeMillis()
+            val start = end - 24L * 60L * 60L * 1000L
+            val events = usm.queryEvents(start, end) ?: return
+            val ev = UsageEvents.Event()
+            val ordered = ArrayList<String>()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(ev)
+                val isResumed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+                } else {
+                    @Suppress("DEPRECATION")
+                    ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+                }
+                if (isResumed && !ev.packageName.isNullOrBlank()) {
+                    ordered.add(ev.packageName)
+                }
+            }
+            val imes = enabledImePackages()
+            val newestFirst = ArrayList<String>(4)
+            for (i in ordered.lastIndex downTo 0) {
+                val pkg = ordered[i]
+                if (pkg == applicationContext.packageName) continue
+                if (pkg in newestFirst) continue
+                if (PreviousAppTracker.isSystemOrTransient(pkg, imes)) continue
+                if (!isLaunchableUserApp(pkg)) continue
+                newestFirst.add(pkg)
+                if (newestFirst.size >= 3) break
+            }
+            previousAppTracker.seedFromHistory(newestFirst)
+        } catch (e: Exception) {
+            Log.d(TAG, "UsageStats seed for previous app skipped", e)
+        }
+    }
+
     private fun stopWfcIndicator() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wfcIndicator?.stop()
         wfcIndicator = null
@@ -499,6 +600,7 @@ class ActionService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        trackWindowChangeForPreviousApp(event)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wfcIndicator?.onAccessibilityEvent(event)
         appBlocker?.onAccessibilityEvent(event)
     }
@@ -510,6 +612,7 @@ class ActionService : AccessibilityService() {
         private const val REPLAY_RETRY_DELAY_MS = 60L
         private const val REPLAY_MAX_ATTEMPTS = 4
         private const val STATUS_BAR_REVEAL_WAIT_MS = 350L
+        private const val PREV_APP_DEBOUNCE_MS = 200L
         private var instance: WeakReference<ActionService> = WeakReference(null)
         @Volatile
         private var edgeOverlayActive: Boolean = false

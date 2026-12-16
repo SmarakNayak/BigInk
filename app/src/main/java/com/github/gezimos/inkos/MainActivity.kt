@@ -488,11 +488,12 @@ class MainActivity : AppCompatActivity() {
             "pager_margin" -> viewModel.setPageIndicatorMargin(requireNotNull(request.value))
             "pager_on" -> viewModel.setPageIndicatorVisible(true)
             "pager_off" -> viewModel.setPageIndicatorVisible(false)
-            "bottomwidget", "bottom_android", "bottom_shortcuts", "bottom_quote", "bottom_events", "bottom_usage", "bottom_pagedots", "bottom_off" -> {
+            "bottomwidget", "bottom_android", "bottom_shortcuts", "bottom_dock", "bottom_quote", "bottom_events", "bottom_usage", "bottom_pagedots", "bottom_off" -> {
                 val type = request.type ?: request.dest.removePrefix("bottom_")
                 viewModel.setBottomWidgetType(when (type) {
                     "android" -> Constants.BottomWidgetType.AndroidWidget.value
                     "shortcuts" -> Constants.BottomWidgetType.Shortcuts.value
+                    "dock" -> Constants.BottomWidgetType.Dock.value
                     "quote" -> Constants.BottomWidgetType.Quote.value
                     "events" -> Constants.BottomWidgetType.Events.value
                     "usage" -> Constants.BottomWidgetType.TotalUsage.value

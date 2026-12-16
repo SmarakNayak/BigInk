@@ -65,6 +65,7 @@ object BackupPreferenceSchema {
         "DARK_BACKGROUND_COLOR" to BackupJsonValidator.ValueType.INTEGER,
         "DARK_TEXT_COLOR" to BackupJsonValidator.ValueType.INTEGER,
         "DATE_FORMAT_STYLE" to BackupJsonValidator.ValueType.INTEGER,
+        "DOCK_AI_FOLDER_APPS" to BackupJsonValidator.ValueType.SET,
         "DOUBLE_TAP_ACTION" to BackupJsonValidator.ValueType.STRING,
         "DRAWER_ICON_PACK" to BackupJsonValidator.ValueType.STRING,
         "DRAWER_ICON_SHAPE" to BackupJsonValidator.ValueType.INTEGER,

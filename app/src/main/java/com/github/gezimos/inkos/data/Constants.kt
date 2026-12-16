@@ -214,6 +214,7 @@ object Constants {
         const val SHORTCUT_RIGHT_ICON = "SHORTCUT_RIGHT_ICON"
         const val SHORTCUT_RIGHT_ACTION = "SHORTCUT_RIGHT_ACTION"
         const val SHORTCUT_PAGE_DOTS = "SHORTCUT_PAGE_DOTS"
+        const val DOCK_AI_FOLDER_APPS = "DOCK_AI_FOLDER_APPS"
     }
 
     /** Events filter: 0=24h, 1=1 week, 2=2 weeks, 3=1 month */
@@ -230,6 +231,7 @@ object Constants {
         Events("events"),
         AndroidWidget("android_widget"),
         Shortcuts("search"), // value kept as "search" for backward compat
+        Dock("dock"),
         TotalUsage("total_usage"),
         PageDots("page_dots")
     }
@@ -287,6 +289,7 @@ object Constants {
     Brightness, // New action for brightness control
     LockScreen,
     ShowRecents,
+    PreviousApp,
     OpenQuickSettings,
     OpenPowerDialog,
     RestartApp,
@@ -305,7 +308,7 @@ object Constants {
             )
             /** System actions for gesture picker Tab 3 */
             val SYSTEM_ACTIONS = listOf(
-                LockScreen, ShowRecents, OpenQuickSettings, OpenPowerDialog,
+                LockScreen, ShowRecents, PreviousApp, OpenQuickSettings, OpenPowerDialog,
                 RestartApp, ExitLauncher, TogglePrivateSpace, ToggleWorkProfile, Disabled
             )
         }
@@ -326,6 +329,7 @@ object Constants {
                 ExitLauncher -> context.getString(R.string.settings_exit_inkos_title)
                 LockScreen -> context.getString(R.string.lock_screen)
                 ShowRecents -> context.getString(R.string.show_recents)
+                PreviousApp -> context.getString(R.string.previous_app_action)
                 OpenQuickSettings -> context.getString(R.string.quick_settings)
                 OpenPowerDialog -> context.getString(R.string.power_dialog)
                 Brightness -> context.getString(R.string.brightness)
@@ -351,6 +355,7 @@ object Constants {
                 ExitLauncher -> stringResource(R.string.settings_exit_inkos_title)
                 LockScreen -> stringResource(R.string.lock_screen)
                 ShowRecents -> stringResource(R.string.show_recents)
+                PreviousApp -> stringResource(R.string.previous_app_action)
                 OpenQuickSettings -> stringResource(R.string.quick_settings)
                 OpenPowerDialog -> stringResource(R.string.power_dialog)
                 Brightness -> stringResource(R.string.brightness)

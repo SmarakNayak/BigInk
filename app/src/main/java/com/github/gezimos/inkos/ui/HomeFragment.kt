@@ -1,7 +1,10 @@
 package com.github.gezimos.inkos.ui
 
 import android.app.Notification
+import com.github.gezimos.common.openBrowserApp
 import com.github.gezimos.common.openCameraApp
+import com.github.gezimos.common.openDialerApp
+import com.github.gezimos.common.openMessagesApp
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.IntentFilter
@@ -78,6 +81,8 @@ import com.github.gezimos.inkos.ui.compose.HomeUI
 import com.github.gezimos.inkos.ui.compose.HomeUiCallbacks
 import com.github.gezimos.inkos.ui.compose.NavHelper
 import com.github.gezimos.inkos.ui.compose.gestureHelper
+import com.github.gezimos.inkos.ui.dialogs.AiFolderSheet
+import com.github.gezimos.inkos.ui.dialogs.ComposeBottomSheetHost
 import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -539,6 +544,16 @@ class HomeFragmentCompose : Fragment() {
                                         requireContext().openCameraApp()
                                     } else {
                                         GestureHelper.executeAction(requireContext(), this@HomeFragmentCompose, viewModel, action, app)
+                                    }
+                                },
+                                onDockSlotClick = { slot ->
+                                    VibrationHelper.trigger(VibrationHelper.Effect.CLICK)
+                                    when (slot) {
+                                        0 -> requireContext().openDialerApp()
+                                        1 -> requireContext().openMessagesApp()
+                                        2 -> requireContext().openBrowserApp()
+                                        3 -> showAiFolderSheet()
+                                        4 -> requireContext().openCameraApp()
                                     }
                                 },
                                 onMediaAction = { action -> handleMediaAction(action) },
@@ -1276,6 +1291,24 @@ class HomeFragmentCompose : Fragment() {
         } catch (_: Exception) {}
     }
     
+    private var aiFolderSheet: ComposeBottomSheetHost? = null
+
+    private fun showAiFolderSheet(startInEditMode: Boolean = false) {
+        aiFolderSheet?.dismiss()
+        val host = ComposeBottomSheetHost(requireActivity())
+        aiFolderSheet = host
+        host.show {
+            AiFolderSheet(
+                prefs = prefs,
+                startInEditMode = startInEditMode,
+                onDismiss = {
+                    host.dismiss()
+                    if (aiFolderSheet === host) aiFolderSheet = null
+                }
+            )
+        }
+    }
+
     private fun navigateToEditFavorites() {
         showAppList(AppDrawerFlag.EditFavorites, includeHiddenApps = true)
     }
