@@ -55,9 +55,11 @@ class ActionService : AccessibilityService() {
         instance = WeakReference(this)
         windowManager = getSystemService(WindowManager::class.java)
         refreshEdgeOverlay()
+        stopWfcIndicator()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             wfcIndicator = WfcStatusIndicator(this).also { it.start() }
         }
+        stopAppBlocker()
         appBlocker = AppBlockerController(this).also { it.start() }
     }
 

@@ -344,7 +344,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
             hideView()
             return
         }
-        showAt(target)
+        showAt(target, state.bar)
     }
 
     /** Where our icon goes, or null if it shouldn't be shown right now. */
@@ -399,6 +399,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     private var attachFailed = false
     private var viewHost: SurfaceControlViewHost? = null
+    private var surfacePackage: SurfaceControlViewHost.SurfacePackage? = null
     private var attachedSc: SurfaceControl? = null
     private var attachedWindowId = -1
     private var attachedSize = 0
@@ -419,10 +420,12 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
                 val host = SurfaceControlViewHost(service, display, Binder())
                 val icon = IconView(service).also { it.crossed = broken }
                 host.setView(icon, size, size)
-                val sc = host.surfacePackage?.surfaceControl ?: run { host.release(); return false }
+                val pkg = host.surfacePackage ?: run { host.release(); return false }
+                val sc = pkg.surfaceControl ?: run { pkg.release(); host.release(); return false }
                 SurfaceControl.Transaction().setLayer(sc, 1).setVisibility(sc, false).apply()
                 service.attachAccessibilityOverlayToWindow(barWindowId, sc)
                 viewHost = host
+                surfacePackage = pkg
                 attachedIcon = icon
                 attachedSc = sc
                 attachedWindowId = barWindowId
@@ -459,10 +462,17 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     private fun releaseAttached() {
         attachedSc?.let { sc ->
-            try { SurfaceControl.Transaction().reparent(sc, null).apply() } catch (_: Exception) {}
+            try {
+                SurfaceControl.Transaction()
+                    .setVisibility(sc, false)
+                    .reparent(sc, null)
+                    .apply()
+            } catch (_: Exception) {}
             try { sc.release() } catch (_: Exception) {}
         }
+        try { surfacePackage?.release() } catch (_: Exception) {}
         try { viewHost?.release() } catch (_: Exception) {}
+        surfacePackage = null
         viewHost = null
         attachedIcon = null
         attachedSc = null
@@ -473,18 +483,21 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     // ---- Floating overlay (fallback) -----------------------------------------------------
 
-    private fun showAt(bounds: Rect) {
+    private fun showAt(bounds: Rect, bar: AccessibilityWindowInfo?) {
         if (canAttach()) {
-            val state = readWindows()
-            val bar = state.bar
-            if (bar != null) {
-                val barBounds = Rect().also { bar.getBoundsInScreen(it) }
-                if (showAttached(bounds, bar.id, barBounds)) {
-                    removeFloating()
-                    return
-                }
+            // Reuse the status bar window already resolved by updatePlacement(). Never fall
+            // through to a floating overlay while attach mode is active, otherwise a transient
+            // null bar spawns a second floating icon on top of the still-attached surface.
+            if (bar == null) return
+            val barBounds = Rect().also { bar.getBoundsInScreen(it) }
+            if (showAttached(bounds, bar.id, barBounds)) {
+                removeFloating()
+                return
             }
+            if (canAttach()) return
         }
+        // Floating fallback and attached surface are strictly mutually exclusive.
+        releaseAttached()
         val existing = view
         if (existing != null && bounds == lastBounds && existing.visibility == View.VISIBLE) return
         val lp = buildParams(bounds)
