@@ -31,6 +31,8 @@ import com.github.gezimos.inkos.data.Prefs
 import com.github.gezimos.inkos.helper.AppLocale
 import com.github.gezimos.inkos.helper.PreviousAppTracker
 import com.github.gezimos.inkos.helper.utils.VibrationHelper
+import java.io.FileDescriptor
+import java.io.PrintWriter
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 
@@ -607,6 +609,13 @@ class ActionService : AccessibilityService() {
         appBlocker?.onAccessibilityEvent(event)
     }
     override fun onInterrupt() {}
+
+    override fun dump(fd: FileDescriptor?, writer: PrintWriter?, args: Array<out String>?) {
+        super.dump(fd, writer, args)
+        if (writer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            wfcIndicator?.dump(writer)
+        }
+    }
 
     companion object {
         private const val TAG = "ActionService"

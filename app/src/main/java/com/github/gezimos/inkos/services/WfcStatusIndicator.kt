@@ -2,7 +2,11 @@ package com.github.gezimos.inkos.services
 
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,12 +14,11 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
-import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -27,10 +30,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
-import android.view.Display
 import android.view.Gravity
-import android.view.SurfaceControl
-import android.view.SurfaceControlViewHost
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -39,6 +39,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
 import androidx.core.graphics.PathParser
+import java.io.PrintWriter
 
 /**
  * Shows a "Wi-Fi calling" mark in the status bar while voice is carried over Wi-Fi.
@@ -76,13 +77,14 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     private var statusBarWindowId = -1
     private var lastBarBounds: Rect? = null
     private var lastPlacementAt = 0L
+    private var statusIconReceiver: BroadcastReceiver? = null
 
     private val relayout = Runnable { updatePlacement() }
     /**
      * We deliberately don't subscribe to window-content events: having any service listen for
      * them makes SystemUI build an accessibility event for every view change, which slows the
      * notification shade / Control Center drag. Status bar icons rarely move, so a cheap recheck
-     * (three id lookups) every [PLACEMENT_REFRESH_MS] catches what window events miss.
+     * (plus broadcasts for Bluetooth/ringer toggles) catches what window events miss.
      */
     private val periodic = object : Runnable {
         private var ticks = 0
@@ -91,7 +93,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
                 ticks = 0
                 refreshWfcState()
             }
-            if (showIndicator && (attachedVisible || view?.visibility == View.VISIBLE)) scheduleRelayout()
+            if (showIndicator && view?.visibility == View.VISIBLE) scheduleRelayout()
             handler.postDelayed(this, PLACEMENT_REFRESH_MS)
         }
     }
@@ -101,6 +103,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         started = true
         registerTelephony()
         registerWifi()
+        registerStatusIconBroadcasts()
         refreshWfcState()
         handler.postDelayed(periodic, PLACEMENT_REFRESH_MS)
     }
@@ -108,6 +111,10 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     fun stop() {
         started = false
         handler.removeCallbacksAndMessages(null)
+        statusIconReceiver?.let {
+            try { service.unregisterReceiver(it) } catch (_: Exception) {}
+        }
+        statusIconReceiver = null
         try {
             callback?.let { tm?.unregisterTelephonyCallback(it) }
         } catch (_: Exception) {}
@@ -118,6 +125,29 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         networkCallback = null
         validatedWifi.clear()
         removeView()
+    }
+
+    private fun registerStatusIconBroadcasts() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (started && showIndicator) scheduleRelayout()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                service.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                service.registerReceiver(receiver, filter)
+            }
+            statusIconReceiver = receiver
+        } catch (e: Exception) {
+            Log.w(TAG, "registerStatusIconBroadcasts failed", e)
+        }
     }
 
     /**
@@ -137,7 +167,6 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     fun onConfigurationChanged() {
         view?.updateColor()
-        attachedIcon?.updateColor()
         scheduleRelayout()
     }
 
@@ -155,6 +184,7 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
             override fun onServiceStateChanged(serviceState: ServiceState) {
                 registered = isOnWifiCalling(serviceState)
                 evaluate()
+                if (showIndicator) scheduleRelayout()
             }
         }
         try {
@@ -174,11 +204,17 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 val ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 val changed = if (ok) validatedWifi.add(network) else validatedWifi.remove(network)
-                if (changed) evaluate()
+                if (changed) {
+                    evaluate()
+                    if (showIndicator) scheduleRelayout()
+                }
             }
 
             override fun onLost(network: Network) {
-                if (validatedWifi.remove(network)) evaluate()
+                if (validatedWifi.remove(network)) {
+                    evaluate()
+                    if (showIndicator) scheduleRelayout()
+                }
             }
         }
         try {
@@ -238,7 +274,6 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         if (crossed != broken) {
             broken = crossed
             view?.crossed = crossed
-            attachedIcon?.crossed = crossed
         }
         if (show == showIndicator) return
         showIndicator = show
@@ -275,7 +310,6 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
 
     /** Our own window's insets change the instant the status bar starts hiding/showing. */
     private fun onStatusBarVisibility(visible: Boolean) {
-        if (isAttached()) return
         if (!visible) hideView() else scheduleRelayout()
     }
 
@@ -286,18 +320,6 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
      */
     private fun onWindowsChanged() {
         val state = readWindows()
-        if (isAttached()) {
-            // The status bar drops out of the window list while it's covered or hidden; our
-            // surface goes with it, so only act if SystemUI replaced the window itself.
-            val bar = state.bar ?: return
-            val bounds = Rect().also { bar.getBoundsInScreen(it) }
-            if (bar.id != attachedWindowId || bounds != lastBarBounds) {
-                statusBarWindowId = bar.id
-                lastBarBounds = bounds
-                scheduleRelayout()
-            }
-            return
-        }
         if (state.bar == null || state.covered) {
             hideView()
             statusBarWindowId = state.bar?.id ?: -1
@@ -337,21 +359,24 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         if (!showIndicator) return
         lastPlacementAt = SystemClock.uptimeMillis()
         val state = readWindows()
-        // Attached: a hidden/covered status bar takes our surface with it; keep it as is.
-        if (isAttached() && state.bar == null) return
         val target = computeTargetBounds(state)
         if (target == null) {
             hideView()
             return
         }
-        showAt(target, state.bar)
+        showAt(target)
     }
 
     /** Where our icon goes, or null if it shouldn't be shown right now. */
     private fun computeTargetBounds(state: WindowsState): Rect? {
         val barWindow = state.bar ?: return null
-        if (state.covered && !canAttach()) return null
+        if (state.covered) return null
         statusBarWindowId = barWindow.id
+        // We don't subscribe to TYPE_WINDOW_CONTENT_CHANGED, so AccessibilityCache won't
+        // automatically invalidate StatusBar nodes when icons like Bluetooth appear/disappear.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try { service.clearCache() } catch (_: Exception) {}
+        }
         val bar = barWindow.root ?: return null
         if (bar.packageName != SYSTEMUI) return null
 
@@ -376,6 +401,39 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
         return target
     }
 
+    fun dump(pw: PrintWriter) {
+        pw.println("WfcStatusIndicator:")
+        pw.println("  started=$started showIndicator=$showIndicator registered=$registered broken=$broken")
+        pw.println("  lastBounds=$lastBounds viewVis=${view?.visibility}")
+        val state = readWindows()
+        val barWindow = state.bar
+        pw.println("  barWindow=${barWindow?.id} covered=${state.covered} barBounds=${barWindow?.let { Rect().also(it::getBoundsInScreen) }}")
+        if (barWindow == null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try { service.clearCache() } catch (_: Exception) {}
+        }
+        val bar = barWindow.root
+        if (bar == null) {
+            pw.println("  bar.root=null")
+            return
+        }
+        for (id in ANCHOR_IDS + GROUP_IDS + LEFT_SIDE_IDS) {
+            pw.println("  id/$id=${findVisibleById(bar, id)}")
+        }
+        val statusIcons = try {
+            bar.findAccessibilityNodeInfosByViewId("$SYSTEMUI:id/statusIcons")?.firstOrNull()
+        } catch (_: Exception) { null }
+        if (statusIcons != null) {
+            pw.println("  statusIcons children (${statusIcons.childCount}):")
+            for (i in 0 until statusIcons.childCount) {
+                val c = statusIcons.getChild(i) ?: continue
+                val r = Rect().also { c.getBoundsInScreen(it) }
+                pw.println("    [$i] cls=${c.className} id=${c.viewIdResourceName} vis=${c.isVisibleToUser} desc=${c.contentDescription} bounds=$r")
+            }
+        }
+        pw.println("  computedTarget=${computeTargetBounds(state)}")
+    }
+
     private fun maxStatusBarHeight(): Int = (64f * service.resources.displayMetrics.density).toInt()
 
     private fun findVisibleById(root: AccessibilityNodeInfo, id: String): Rect? {
@@ -390,114 +448,14 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     }
 
     // ---- Overlay view --------------------------------------------------------------------
-
-    // ---- Attached overlay (Android 14+) --------------------------------------------------
     //
-    // Attaching our surface to SystemUI's status bar window makes it part of that window's
-    // layer: it slides/hides with the status bar in the same frame, and anything drawn above
-    // the status bar (shade, Control Center, dialogs) covers it with no reaction needed.
+    // Uses a WindowManager TYPE_ACCESSIBILITY_OVERLAY window rather than
+    // AccessibilityService.attachAccessibilityOverlayToWindow: on Android 14, system_server
+    // forwards attached SurfaceControls directly to SystemUI without tracking client death, so
+    // any SIGKILL (adb install, update, OOM) leaks a permanent zombie icon on StatusBar until
+    // reboot. WindowManager destroys TYPE_ACCESSIBILITY_OVERLAY windows immediately on death.
 
-    private var attachFailed = false
-    private var viewHost: SurfaceControlViewHost? = null
-    private var surfacePackage: SurfaceControlViewHost.SurfacePackage? = null
-    private var attachedSc: SurfaceControl? = null
-    private var attachedWindowId = -1
-    private var attachedSize = 0
-    private var attachedVisible = false
-    private var attachedOffset: Rect? = null
-    private var attachedIcon: IconView? = null
-
-    private fun canAttach() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !attachFailed
-
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun showAttached(bounds: Rect, barWindowId: Int, barBounds: Rect): Boolean {
-        try {
-            val size = bounds.width()
-            if (attachedSc == null || attachedWindowId != barWindowId || attachedSize != size) {
-                releaseAttached()
-                val display = service.getSystemService(DisplayManager::class.java)
-                    ?.getDisplay(Display.DEFAULT_DISPLAY) ?: return false
-                val host = SurfaceControlViewHost(service, display, Binder())
-                val icon = IconView(service).also { it.crossed = broken }
-                host.setView(icon, size, size)
-                val pkg = host.surfacePackage ?: run { host.release(); return false }
-                val sc = pkg.surfaceControl ?: run { pkg.release(); host.release(); return false }
-                SurfaceControl.Transaction().setLayer(sc, 1).setVisibility(sc, false).apply()
-                service.attachAccessibilityOverlayToWindow(barWindowId, sc)
-                viewHost = host
-                surfacePackage = pkg
-                attachedIcon = icon
-                attachedSc = sc
-                attachedWindowId = barWindowId
-                attachedSize = size
-                attachedVisible = false
-                attachedOffset = null
-            }
-            val sc = attachedSc ?: return false
-            val offset = Rect(bounds).apply { offset(-barBounds.left, -barBounds.top) }
-            if (offset != attachedOffset || !attachedVisible) {
-                SurfaceControl.Transaction()
-                    .setPosition(sc, offset.left.toFloat(), offset.top.toFloat())
-                    .setVisibility(sc, true)
-                    .apply()
-                attachedOffset = offset
-                attachedVisible = true
-            }
-            lastBounds = Rect(bounds)
-            return true
-        } catch (e: Exception) {
-            Log.w(TAG, "attachAccessibilityOverlayToWindow failed; using a floating overlay", e)
-            attachFailed = true
-            releaseAttached()
-            return false
-        }
-    }
-
-    private fun hideAttached() {
-        val sc = attachedSc ?: return
-        if (!attachedVisible) return
-        try { SurfaceControl.Transaction().setVisibility(sc, false).apply() } catch (_: Exception) {}
-        attachedVisible = false
-    }
-
-    private fun releaseAttached() {
-        attachedSc?.let { sc ->
-            try {
-                SurfaceControl.Transaction()
-                    .setVisibility(sc, false)
-                    .reparent(sc, null)
-                    .apply()
-            } catch (_: Exception) {}
-            try { sc.release() } catch (_: Exception) {}
-        }
-        try { surfacePackage?.release() } catch (_: Exception) {}
-        try { viewHost?.release() } catch (_: Exception) {}
-        surfacePackage = null
-        viewHost = null
-        attachedIcon = null
-        attachedSc = null
-        attachedWindowId = -1
-        attachedVisible = false
-        attachedOffset = null
-    }
-
-    // ---- Floating overlay (fallback) -----------------------------------------------------
-
-    private fun showAt(bounds: Rect, bar: AccessibilityWindowInfo?) {
-        if (canAttach()) {
-            // Reuse the status bar window already resolved by updatePlacement(). Never fall
-            // through to a floating overlay while attach mode is active, otherwise a transient
-            // null bar spawns a second floating icon on top of the still-attached surface.
-            if (bar == null) return
-            val barBounds = Rect().also { bar.getBoundsInScreen(it) }
-            if (showAttached(bounds, bar.id, barBounds)) {
-                removeFloating()
-                return
-            }
-            if (canAttach()) return
-        }
-        // Floating fallback and attached surface are strictly mutually exclusive.
-        releaseAttached()
+    private fun showAt(bounds: Rect) {
         val existing = view
         if (existing != null && bounds == lastBounds && existing.visibility == View.VISIBLE) return
         val lp = buildParams(bounds)
@@ -529,25 +487,16 @@ class WfcStatusIndicator(private val service: AccessibilityService) {
     }
 
     private fun hideView() {
-        hideAttached()
         view?.visibility = View.GONE
-    }
-
-    private fun removeFloating() {
-        view?.let { try { wm?.removeViewImmediate(it) } catch (_: Exception) {} }
-        view = null
     }
 
     private fun removeView() {
         handler.removeCallbacks(relayout)
         handler.removeCallbacks(settle)
-        removeFloating()
-        releaseAttached()
+        view?.let { try { wm?.removeViewImmediate(it) } catch (_: Exception) {} }
+        view = null
         lastBounds = null
     }
-
-    /** Attached to the status bar window: z-order and status bar animations hide us for free. */
-    private fun isAttached() = attachedSc != null
 
     private fun buildParams(b: Rect) = WindowManager.LayoutParams(
         b.width(),
