@@ -47,6 +47,7 @@ class ActionService : AccessibilityService() {
     @Volatile private var isConnected: Boolean = false
     private var wfcIndicator: WfcStatusIndicator? = null
     private var appBlocker: AppBlockerController? = null
+    private var recentsUnstopGuard: RecentsUnstopGuard? = null
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(AppLocale.wrapContext(base))
@@ -63,6 +64,8 @@ class ActionService : AccessibilityService() {
         }
         stopAppBlocker()
         appBlocker = AppBlockerController(this).also { it.start() }
+        stopRecentsUnstopGuard()
+        recentsUnstopGuard = RecentsUnstopGuard(this).also { it.start() }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -88,6 +91,7 @@ class ActionService : AccessibilityService() {
         removeEdgeOverlays()
         stopWfcIndicator()
         stopAppBlocker()
+        stopRecentsUnstopGuard()
         instance = WeakReference(null)
         return super.onUnbind(intent)
     }
@@ -97,6 +101,7 @@ class ActionService : AccessibilityService() {
         removeEdgeOverlays()
         stopWfcIndicator()
         stopAppBlocker()
+        stopRecentsUnstopGuard()
         super.onDestroy()
     }
 
@@ -588,6 +593,11 @@ class ActionService : AccessibilityService() {
         appBlocker = null
     }
 
+    private fun stopRecentsUnstopGuard() {
+        recentsUnstopGuard?.stop()
+        recentsUnstopGuard = null
+    }
+
     fun refreshAppBlocker() {
         if (!isConnected) return
         mainHandler.post { appBlocker?.refreshNow() }
@@ -607,13 +617,17 @@ class ActionService : AccessibilityService() {
         trackWindowChangeForPreviousApp(event)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wfcIndicator?.onAccessibilityEvent(event)
         appBlocker?.onAccessibilityEvent(event)
+        recentsUnstopGuard?.onAccessibilityEvent(event)
     }
     override fun onInterrupt() {}
 
     override fun dump(fd: FileDescriptor?, writer: PrintWriter?, args: Array<out String>?) {
         super.dump(fd, writer, args)
-        if (writer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            wfcIndicator?.dump(writer)
+        if (writer != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                wfcIndicator?.dump(writer)
+            }
+            recentsUnstopGuard?.dump(writer, args)
         }
     }
 
