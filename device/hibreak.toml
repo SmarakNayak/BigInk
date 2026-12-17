@@ -24,7 +24,15 @@ serial = ""
 # With DuraSpeed off (below) little needs Unrestricted: music apps are protected while playing,
 # messaging apps are woken by Google push. First candidate if it drops in sleep: com.tailscale.ipn.
 [background]
-unrestricted = []
+unrestricted = [
+  "org.thoughtcrime.securesms",        # Signal
+  "com.facebook.orca",                 # Messenger
+  "com.whatsapp",                      # WhatsApp
+  "com.google.android.apps.messaging", # Google Messages (SMS/RCS)
+  "org.telegram.messenger",            # Telegram
+  "com.google.android.gm",             # Gmail
+  "com.microsoft.office.outlook",      # Outlook
+]
 restricted = []
 
 # ---- Default apps (roles) and accessibility -------------------------------------------------
@@ -141,9 +149,11 @@ WRITE_SETTINGS = "allow"               # brightness and other system settings fr
 # Unset means on. Verify after a reboot with `adb shell dumpsys duraspeed status` -> false.
 [defaults.settings.system]
 "setting.duraspeed.enabled" = "unset"   # factory: unset -> DuraSpeed on
+screen_off_timeout = "60000"            # factory: 1 min
 
 [settings.system]
 "setting.duraspeed.enabled" = "0"
+screen_off_timeout = "600000"           # 10 min before screen sleep / autolock
 
 [defaults.settings.global]
 "setting.duraspeed.enabled" = "unset"

@@ -87,6 +87,11 @@ def background_rule(adb: Adb, cfg: dict) -> Rule:
 
     def state() -> dict[str, str]:
         apps = [l.removeprefix("package:").strip() for l in adb.sh("pm list packages -3").splitlines() if l.strip()]
+        seen = set(apps)
+        for p in sorted(unrestricted | restricted):
+            if p not in seen and adb.installed(p):
+                apps.append(p)
+                seen.add(p)
         exempt = {
             f[1].strip() for f in (l.split(",") for l in adb.sh("dumpsys deviceidle whitelist").splitlines())
             if len(f) >= 2 and f[0].strip() == "user"
